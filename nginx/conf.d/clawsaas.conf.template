@@ -49,6 +49,11 @@ server {
         proxy_read_timeout 180s;
     }
 
+    # Redirect /admin -> /admin/ (location /admin/ requires trailing slash)
+    location = /admin {
+        return 301 /admin/;
+    }
+
     # Admin panel (static SPA)
     location /admin/ {
         alias /srv/clawsaas/admin/;
