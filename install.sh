@@ -253,15 +253,16 @@ if ! sudo -u "$APP_USER" bash -lc 'command -v openclaw' >/dev/null 2>&1; then
   sudo -u "$APP_USER" bash -lc \
     'grep -q "npm-global" "$HOME/.bashrc" || echo "export PATH=\"\$HOME/.npm-global/bin:\$PATH\"" >> "$HOME/.bashrc"'
 
-  # 3. npm install (the --allow-scripts flag is needed only on npm 12+,
-  #    per the official OpenClaw install docs).
-  NPM_MAJOR="$(sudo -u "$APP_USER" bash -lc 'npm --version 2>/dev/null | cut -d. -f1' || echo 0)"
-  SCRIPT_FLAG=""
-  if [[ "$NPM_MAJOR" -ge 12 ]]; then
-    SCRIPT_FLAG="--allow-scripts=openclaw"
+  # 3. npm install. npm 11.16+/12 block package install scripts unless
+  #    explicitly allowed (official docs); older npm rejects the flag,
+  #    so try with the flag first and fall back to a plain install.
+  NPM_VERSION="$(sudo -u "$APP_USER" bash -lc 'npm --version 2>/dev/null || echo 0')"
+  log "Installing OpenClaw via npm (npm ${NPM_VERSION}, prefix ~/.npm-global)..."
+  if ! sudo -u "$APP_USER" bash -lc \
+    "npm install -g openclaw@latest --allow-scripts=openclaw,esbuild,protobufjs,@google/genai"; then
+    log "npm rejected --allow-scripts (older npm); retrying plain install..."
+    sudo -u "$APP_USER" bash -lc "npm install -g openclaw@latest"
   fi
-  log "Installing OpenClaw via npm (npm ${NPM_MAJOR}, prefix ~/.npm-global)..."
-  sudo -u "$APP_USER" bash -lc "npm install -g openclaw@latest ${SCRIPT_FLAG}"
 else
   log "OpenClaw already installed: $(sudo -u "$APP_USER" bash -lc 'openclaw --version' 2>/dev/null || echo '?')"
 fi
@@ -283,7 +284,9 @@ if [[ ! -f "$OPENCLAW_CONFIG" ]]; then
   #  - env.vars.OPENAI_API_KEY  (providers/openai/setup)
   #  - gateway.auth.mode/token  (gateway/openai-http-api)
   #  - gateway.http.endpoints.chatCompletions.enabled
-  sudo -u "$APP_USER" bash -lc "umask 077 && cat > '$OPENCLAW_CONFIG' <<JSON
+  # The .openclaw directory is normally created by onboarding, which we
+  # skip — create it explicitly before writing the config.
+  sudo -u "$APP_USER" bash -lc "mkdir -p '$OPENCLAW_HOME/.openclaw' && umask 077 && cat > '$OPENCLAW_CONFIG' <<JSON
 {
   \"env\": { \"vars\": { \"OPENAI_API_KEY\": \"${OPENAI_API_KEY}\" } },
   \"gateway\": {
