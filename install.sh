@@ -97,9 +97,9 @@ while true; do
 done
 
 while true; do
-  read -r -p "OpenAI API Key (sk-...): " OPENAI_API_KEY
-  [[ "$OPENAI_API_KEY" =~ ^sk- ]] && break
-  warn "Key should start with 'sk-'. Try again (or paste another provider key later)."
+  read -r -p "OpenRouter API Key (sk-or-v1-...): " OPENROUTER_API_KEY
+  [[ "$OPENROUTER_API_KEY" =~ ^sk-or- ]] && break
+  warn "Key should start with 'sk-or-v1-'. Try again."
 done
 
 # ======================================================================
@@ -286,16 +286,16 @@ if [[ -f "$OPENCLAW_CONFIG" ]]; then
 fi
 
 if [[ ! -f "$OPENCLAW_CONFIG" ]]; then
-  log "Writing openclaw.json (gateway token, chat completions API, OpenAI key)..."
+  log "Writing openclaw.json (gateway token, chat completions API, OpenRouter key)..."
   # Contract verified against docs.openclaw.ai (v2026.12.16):
-  #  - env.vars.OPENAI_API_KEY  (providers/openai/setup)
+  #  - env.vars.OPENROUTER_API_KEY  (providers/openrouter/setup)
   #  - gateway.auth.mode/token  (gateway/openai-http-api)
   #  - gateway.http.endpoints.chatCompletions.enabled
   # The .openclaw directory is normally created by onboarding, which we
   # skip — create it explicitly before writing the config.
   sudo -u "$APP_USER" bash -lc "mkdir -p '$OPENCLAW_HOME/.openclaw' && umask 077 && cat > '$OPENCLAW_CONFIG' <<JSON
 {
-  \"env\": { \"vars\": { \"OPENAI_API_KEY\": \"${OPENAI_API_KEY}\" } },
+  \"env\": { \"vars\": { \"OPENROUTER_API_KEY\": \"${OPENROUTER_API_KEY}\" } },
   \"gateway\": {
     \"auth\": { \"mode\": \"token\", \"token\": \"${OPENCLAW_GATEWAY_TOKEN}\" },
     \"http\": {
@@ -311,7 +311,7 @@ if [[ ! -f "$OPENCLAW_CONFIG" ]]; then
       }
     }
   },
-  \"agents\": { \"defaults\": { \"model\": { \"primary\": \"openai/gpt-5.6\" } } }
+  \"agents\": { \"defaults\": { \"model\": { \"primary\": \"openrouter/openai/gpt-5.6\" } } }
 }
 JSON"
   chmod 600 "$OPENCLAW_CONFIG" 2>/dev/null || true

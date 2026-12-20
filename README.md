@@ -42,7 +42,7 @@ graph TD
     OC --> S1[Session user-1]
     OC --> S2[Session user-2]
     OC --> S3[Session user-3]
-    OC --> LLM[OpenAI API]
+    OC --> LLM[OpenRouter API]
     NG[Nginx HTTPS 80/443] --> API
     NG --> ADM[Admin Panel /admin]
     PAY[Payment Webhook] --> API
@@ -102,12 +102,12 @@ sudo ./install.sh
 | Домен | `assistant.example.com` (DNS должен указывать на сервер) |
 | Email администратора | для Let's Encrypt |
 | Telegram Bot Token | от @BotFather |
-| OpenAI API Key | `sk-...` |
+| OpenRouter API Key | `sk-or-v1-...` |
 
 Далее автоматически: проверка ОС/root/ресурсов → пакеты → Docker → системный
 пользователь `clawsaas` → генерация всех секретов в `.env` (mode 600) →
 установка Node.js (NodeSource) и OpenClaw через npm → `openclaw.json` (gateway token,
-OpenAI-ключ, chat-completions API) → PostgreSQL/Redis → миграции → backend/bot →
+OpenRouter-ключ, chat-completions API) → PostgreSQL/Redis → миграции → backend/bot →
 nginx + HTTPS (Let's Encrypt) → ежедневный cron-бэкап → healthcheck.
 
 **Идемпотентность:** повторный запуск не уничтожает данные и не перезаписывает
