@@ -233,7 +233,14 @@ fi
 
 log "Step 6/9: OpenClaw installation"
 
-if ! sudo -u "$APP_USER" bash -lc 'command -v openclaw' >/dev/null 2>&1; then
+# Resolve paths explicitly: the npm global prefix lives in the app user's
+# home, and non-interactive shells do not source .bashrc (Ubuntu's .bashrc
+# returns early for non-interactive shells), so we never rely on PATH.
+OPENCLAW_HOME="$(sudo -u "$APP_USER" bash -lc 'echo $HOME')"
+OPENCLAW_BIN="$OPENCLAW_HOME/.npm-global/bin/openclaw"
+OPENCLAW_CONFIG="$OPENCLAW_HOME/.openclaw/openclaw.json"
+
+if [[ ! -x "$OPENCLAW_BIN" ]]; then
   # 1. Node.js system-wide (root). Required: Node 24.16+ / 26.
   # NOTE: no pipelines inside the assignment — with `set -euo pipefail`
   # a missing `node` would abort the script silently.
@@ -249,9 +256,12 @@ if ! sudo -u "$APP_USER" bash -lc 'command -v openclaw' >/dev/null 2>&1; then
   fi
 
   # 2. npm global prefix inside the app user's home (no sudo needed).
+  #    Export PATH in .bashrc (interactive) AND .profile (login shells).
   sudo -u "$APP_USER" bash -lc 'npm config set prefix "$HOME/.npm-global"'
   sudo -u "$APP_USER" bash -lc \
     'grep -q "npm-global" "$HOME/.bashrc" || echo "export PATH=\"\$HOME/.npm-global/bin:\$PATH\"" >> "$HOME/.bashrc"'
+  sudo -u "$APP_USER" bash -lc \
+    'grep -q "npm-global" "$HOME/.profile" || echo "export PATH=\"\$HOME/.npm-global/bin:\$PATH\"" >> "$HOME/.profile"'
 
   # 3. npm install. npm 11.16+/12 block package install scripts unless
   #    explicitly allowed (official docs); older npm rejects the flag,
@@ -264,11 +274,8 @@ if ! sudo -u "$APP_USER" bash -lc 'command -v openclaw' >/dev/null 2>&1; then
     sudo -u "$APP_USER" bash -lc "npm install -g openclaw@latest"
   fi
 else
-  log "OpenClaw already installed: $(sudo -u "$APP_USER" bash -lc 'openclaw --version' 2>/dev/null || echo '?')"
+  log "OpenClaw already installed: $("$OPENCLAW_BIN" --version 2>/dev/null || echo '?')"
 fi
-
-OPENCLAW_HOME="$(sudo -u "$APP_USER" bash -lc 'echo $HOME')"
-OPENCLAW_CONFIG="$OPENCLAW_HOME/.openclaw/openclaw.json"
 
 if [[ -f "$OPENCLAW_CONFIG" ]]; then
   warn "openclaw.json already exists — keeping it."
@@ -310,10 +317,12 @@ JSON"
   chmod 600 "$OPENCLAW_CONFIG" 2>/dev/null || true
 fi
 
-# Gateway service
-if ! sudo -u "$APP_USER" bash -lc 'openclaw gateway status' >/dev/null 2>&1; then
+# Gateway service (absolute binary path; non-interactive shells lack the
+# npm-global PATH entry).
+if ! sudo -u "$APP_USER" "$OPENCLAW_BIN" gateway status >/dev/null 2>&1; then
   log "Installing and starting the OpenClaw gateway service..."
-  sudo -u "$APP_USER" bash -lc 'openclaw gateway install && openclaw gateway start' || true
+  sudo -u "$APP_USER" "$OPENCLAW_BIN" gateway install || true
+  sudo -u "$APP_USER" "$OPENCLAW_BIN" gateway start || true
 fi
 
 log "Waiting for the Gateway to become healthy..."

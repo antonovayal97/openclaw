@@ -31,7 +31,7 @@ cmd_status() {
   docker compose ps
   echo
   echo "== OpenClaw gateway =="
-  sudo -u "$APP_USER" bash -lc 'openclaw gateway status' 2>/dev/null || warn "gateway status unavailable"
+  sudo -u "$APP_USER" bash -lc 'export PATH="$HOME/.npm-global/bin:$PATH"; openclaw gateway status' 2>/dev/null || warn "gateway status unavailable"
   echo
   echo "== Endpoints =="
   curl -fsS --max-time 5 http://127.0.0.1:8000/api/live >/dev/null 2>&1 \
@@ -53,7 +53,7 @@ cmd_restart() {
     log "Restarting backend and bot..."
     docker compose restart backend bot
     log "Restarting OpenClaw gateway..."
-    sudo -u "$APP_USER" bash -lc 'openclaw gateway restart' || warn "gateway restart failed"
+    sudo -u "$APP_USER" bash -lc 'export PATH="$HOME/.npm-global/bin:$PATH"; openclaw gateway restart' || warn "gateway restart failed"
   fi
   log "Done."
 }
@@ -74,8 +74,8 @@ cmd_update() {
   docker compose up -d backend bot
 
   log "Updating OpenClaw..."
-  sudo -u "$APP_USER" bash -lc 'openclaw update' || warn "OpenClaw update failed"
-  sudo -u "$APP_USER" bash -lc 'openclaw gateway restart' || true
+  sudo -u "$APP_USER" bash -lc 'export PATH="$HOME/.npm-global/bin:$PATH"; openclaw update' || warn "OpenClaw update failed"
+  sudo -u "$APP_USER" bash -lc 'export PATH="$HOME/.npm-global/bin:$PATH"; openclaw gateway restart' || true
 
   log "Update complete."
   "$INSTALL_DIR/scripts/healthcheck.sh" || true

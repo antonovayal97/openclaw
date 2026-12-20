@@ -37,7 +37,7 @@ check "OpenClaw Gateway /health" curl -fsS --max-time 5 http://127.0.0.1:18789/h
 check "backend /api/health (full)" curl -fsS --max-time 10 http://127.0.0.1:8000/api/health
 
 # OpenClaw service (as app user)
-check "openclaw gateway status" sudo -u clawsaas bash -lc 'openclaw gateway status'
+check "openclaw gateway status" sudo -u clawsaas bash -lc 'export PATH="$HOME/.npm-global/bin:$PATH"; openclaw gateway status'
 
 # HTTPS (only meaningful once a certificate exists)
 if [[ -f /etc/letsencrypt/live/*/fullchain.pem ]] 2>/dev/null || compgen -G '/etc/letsencrypt/live/*/fullchain.pem' >/dev/null; then
