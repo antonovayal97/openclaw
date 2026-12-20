@@ -221,14 +221,43 @@ EOF
 fi
 
 # ======================================================================
-# 6. OpenClaw (official installer, as the app user)
+# 6. OpenClaw (Node system-wide as root; OpenClaw via npm as the app user)
+#
+# The official install.sh tries to use sudo for build tools / NodeSource,
+# which fails for the non-sudo app user. Instead we:
+#   1. install Node.js 24 system-wide as root (official NodeSource repo);
+#   2. point the app user's npm global prefix into its home directory;
+#   3. install openclaw via npm there (officially documented method,
+#      no sudo required). The gateway runs as a systemd USER service.
 # ======================================================================
 
 log "Step 6/9: OpenClaw installation"
 
 if ! sudo -u "$APP_USER" bash -lc 'command -v openclaw' >/dev/null 2>&1; then
-  log "Installing OpenClaw via the official installer (--no-onboard)..."
-  sudo -u "$APP_USER" bash -lc 'curl -fsSL https://openclaw.ai/install.sh | bash -s -- --no-onboard'
+  # 1. Node.js system-wide (root). Required: Node 24.16+ / 26.
+  NODE_MAJOR="$(node -v 2>/dev/null | sed 's/^v//' | cut -d. -f1)"
+  if [[ -z "$NODE_MAJOR" || "$NODE_MAJOR" -lt 24 ]]; then
+    log "Installing Node.js 24 system-wide (NodeSource)..."
+    curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
+    apt-get install -y -qq nodejs
+  else
+    log "Node.js already present: $(node -v)"
+  fi
+
+  # 2. npm global prefix inside the app user's home (no sudo needed).
+  sudo -u "$APP_USER" bash -lc 'npm config set prefix "$HOME/.npm-global"'
+  sudo -u "$APP_USER" bash -lc \
+    'grep -q "npm-global" "$HOME/.bashrc" || echo "export PATH=\"\$HOME/.npm-global/bin:\$PATH\"" >> "$HOME/.bashrc"'
+
+  # 3. npm install (the --allow-scripts flag is needed only on npm 12+,
+  #    per the official OpenClaw install docs).
+  NPM_MAJOR="$(sudo -u "$APP_USER" bash -lc 'npm --version 2>/dev/null | cut -d. -f1' || echo 0)"
+  SCRIPT_FLAG=""
+  if [[ "$NPM_MAJOR" -ge 12 ]]; then
+    SCRIPT_FLAG="--allow-scripts=openclaw"
+  fi
+  log "Installing OpenClaw via npm (npm ${NPM_MAJOR}, prefix ~/.npm-global)..."
+  sudo -u "$APP_USER" bash -lc "npm install -g openclaw@latest ${SCRIPT_FLAG}"
 else
   log "OpenClaw already installed: $(sudo -u "$APP_USER" bash -lc 'openclaw --version' 2>/dev/null || echo '?')"
 fi

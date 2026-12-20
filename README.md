@@ -76,8 +76,8 @@ graph TD
 | PostgreSQL | 16 (docker) |
 | Redis | 7 (docker) |
 | Nginx | 1.27 (docker) |
-| OpenClaw | v2026.12.16 (официальный установщик) |
-| Node.js | 24.16+ / 26 (ставится установщиком OpenClaw) |
+| OpenClaw | v2026.12.16 (установка через npm) |
+| Node.js | 24.16+ / 26 (NodeSource, системно) |
 
 Все версии Python-зависимостей зафиксированы в `backend/requirements.txt`.
 
@@ -106,7 +106,7 @@ sudo ./install.sh
 
 Далее автоматически: проверка ОС/root/ресурсов → пакеты → Docker → системный
 пользователь `clawsaas` → генерация всех секретов в `.env` (mode 600) →
-установка OpenClaw официальным скриптом → `openclaw.json` (gateway token,
+установка Node.js (NodeSource) и OpenClaw через npm → `openclaw.json` (gateway token,
 OpenAI-ключ, chat-completions API) → PostgreSQL/Redis → миграции → backend/bot →
 nginx + HTTPS (Let's Encrypt) → ежедневный cron-бэкап → healthcheck.
 
