@@ -77,7 +77,7 @@ class StubPaymentProvider(PaymentProvider):
     ) -> CheckoutSession:
         base = f"https://{self._settings.domain}"
         return CheckoutSession(
-            url=f"{base}/pay/stub/{payment_id}",
+            url=f"{base}/pay/stub/{payment_id}?plan={plan_code}",
             external_ref=f"stub_{payment_id}",
         )
 

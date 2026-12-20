@@ -218,14 +218,25 @@ lock параллельных запросов → typing indicator → OpenClaw
 Реализована абстракция `PaymentProvider`
 (`backend/app/services/payment_provider.py`): `create_checkout`,
 `verify_webhook`, `parse_event`. Встроен **stub-провайдер** (заглушка):
-HMAC-SHA256 подпись webhook, checkout-ссылки вида `/pay/stub/<id>`.
+HMAC-SHA256 подпись webhook, checkout-ссылки вида `/pay/stub/<id>?plan=<code>`.
+
+Webhook-роут `POST /api/webhooks/stub` реализован
+(`backend/app/api/routes/webhooks.py`): проверяет подпись, сохраняет событие
+в `WebhookEvent` (идемпотентность по `provider+event_id`), активирует
+подписку через `SubscriptionService.activate_from_webhook` для
+`payment.succeeded`, обрабатывает `payment.failed` / `refund`.
+
+Stub-страница оплаты (`backend/app/api/routes/pay.py`): `GET /pay/stub/<id>`
+— страница чекаута с кнопкой «Оплатить»; `POST /pay/stub/<id>/pay` —
+имитирует успешный платёж через тот же webhook-путь; `GET /pay/success` и
+`GET /pay/cancel` — страницы результата.
 
 **Перед коммерческим использованием:**
 
 1. Реализуйте класс-наследник `PaymentProvider` для вашей системы (Stripe и др.).
 2. Укажите `PAYMENT_PROVIDER=<имя>` в `.env` и зарегистрируйте провайдер в
    `get_payment_provider()`.
-3. Добавьте webhook-роут (например, `POST /api/webhooks/{provider}`), который:
+3. Добавьте webhook-роут для вашего провайдера (по образцу `webhooks.py`):
    - проверяет подпись (`provider.verify_webhook`);
    - сохраняет событие в `WebhookEvent` (уникальность `provider+event_id`
      даёт идемпотентность — повторная доставка игнорируется);
@@ -233,8 +244,8 @@ HMAC-SHA256 подпись webhook, checkout-ссылки вида `/pay/stub/<i
      подтверждённых платежей (`payment.succeeded`);
    - обрабатывает `payment.failed` / `refund` (блокировка/отмена подписки).
 
-Инфраструктура идемпотентности и тесты уже готовы (`test_usage.py`,
-`test_subscriptions.py`).
+Инфраструктура идемпотентности и тесты готовы (`test_usage.py`,
+`test_subscriptions.py`, `test_pay.py`).
 
 ## Безопасность
 
@@ -270,10 +281,11 @@ pip install -r requirements.txt
 pytest tests/ -v
 ```
 
-39 тестов: регистрация, авторизация, CSRF, подписки, webhook-подпись и
-идемпотентность, лимиты, rate limiting, изоляция сессий и данных, ошибки
-OpenClaw (409/503/timeout/unreachable), GDPR-удаление. Тесты используют
-временную SQLite-БД и MockTransport — внешние сервисы не нужны.
+46 тестов: регистрация, авторизация, CSRF, подписки, webhook-подпись и
+идемпотентность, stub-страница оплаты и webhook-активация, лимиты, rate
+limiting, изоляция сессий и данных, ошибки OpenClaw (409/503/timeout/
+unreachable), GDPR-удаление. Тесты используют временную SQLite-БД и
+MockTransport — внешние сервисы не нужны.
 
 ## Структура проекта
 
@@ -302,7 +314,7 @@ clawsaas/
 │   │   ├── security/           # password (argon2), tokens, csrf
 │   │   └── utils/
 │   ├── migrations/             # alembic: 0001..0003
-│   └── tests/                  # pytest: 39 тестов
+│   └── tests/                  # pytest: 46 тестов
 ├── admin/                      # SPA админ-панели
 ├── nginx/                      # nginx.conf + conf.d шаблон сайта
 ├── scripts/                    # backup.sh, restore.sh, healthcheck.sh
@@ -311,8 +323,9 @@ clawsaas/
 
 ## Известные ограничения
 
-1. **Платёжный провайдер — заглушка.** Реальная активация подписок требует
-   webhook-роута и реального провайдера (см. [Платежи](#платежи)).
+1. **Платёжный провайдер — заглушка.** Webhook-роут и stub-страница оплаты
+   реализованы, но для реальной коммерческой активации требуется настоящий
+   провайдер (Stripe и др.) — см. [Платежи](#платежи).
 2. **Бинарные документы (PDF/DOCX) и голос** не передаются в OpenAI-совместимый
    API Gateway — бот сообщает об этом честно; текстовые документы
    обрабатываются (извлечение текста).
@@ -336,5 +349,5 @@ clawsaas/
 
 **Готовность:** установка на чистый VPS → бот отвечает → регистрация →
 изолированная AI-сессия → OpenClaw обрабатывает сообщения → лимиты →
-админ-панель → backup/restore → 39 тестов проходят. Активация подписок после
+админ-панель → backup/restore → 46 тестов проходят. Активация подписок после
 подключения реального платёжного провайдера (раздел [Платежи](#платежи)).
