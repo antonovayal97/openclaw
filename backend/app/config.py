@@ -1,0 +1,68 @@
+"""Application configuration loaded from the environment / .env file.
+
+All secrets live here and nowhere else. Values are injected by install.sh
+into the server-side .env file (mode 0600) and passed to containers via
+docker-compose. Never hardcode secrets in source code.
+"""
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_name: str = "ClawSaaS"
+    environment: str = "production"
+    debug: bool = False
+
+    # --- Database / cache ---
+    database_url: str = (
+        "postgresql+asyncpg://clawsaas:CHANGE_ME@postgres:5432/clawsaas"
+    )
+    redis_url: str = "redis://redis:6379/0"
+
+    # --- Telegram ---
+    telegram_bot_token: str = ""
+
+    # --- OpenClaw Gateway ---
+    # Loopback-only. The gateway token is an operator-level secret.
+    openclaw_gateway_url: str = "http://127.0.0.1:18789"
+    openclaw_gateway_token: str = ""
+    openclaw_model: str = "openclaw/default"
+    openclaw_timeout_seconds: float = 120.0
+    openclaw_max_retries_503: int = 2
+
+    # --- Application security ---
+    secret_key: str = ""
+    admin_username: str = "admin"
+    admin_password: str = ""
+    admin_session_ttl_hours: int = 12
+
+    # --- Payments ---
+    payment_provider: str = "stub"
+    payment_stub_secret: str = ""
+
+    # --- Limits ---
+    max_upload_mb: int = 20
+    bot_rate_limit_per_minute: int = 10
+    api_rate_limit_per_minute: int = 60
+
+    # --- Deployment metadata ---
+    domain: str = "example.com"
+    admin_email: str = "admin@example.com"
+    project_name: str = "clawsaas"
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment == "production"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

@@ -1,0 +1,64 @@
+"""Telegram bot entrypoint (aiogram 3, long polling).
+
+Run as a separate service: ``python -m app.bot.main``.
+Router order matters: specific menu/command handlers first, the catch-all
+chat handler last.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from aiogram import Bot, Dispatcher
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
+from aiogram.fsm.storage.memory import MemoryStorage
+
+from app.bot.context import build_services
+from app.bot.handlers import account, billing, chat, start
+from app.config import get_settings
+from app.middleware.services import ServicesMiddleware
+
+logger = logging.getLogger(__name__)
+
+
+async def main() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(name)s %(levelname)s %(message)s",
+    )
+    settings = get_settings()
+    if not settings.telegram_bot_token:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN is not set")
+
+    services = await build_services(settings)
+
+    bot = Bot(
+        token=settings.telegram_bot_token,
+        default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+    )
+    services.bot = bot
+
+    dp = Dispatcher(storage=MemoryStorage())
+    dp.update.middleware(ServicesMiddleware(services))
+
+    dp.include_router(start.router)
+    dp.include_router(billing.router)
+    dp.include_router(account.router)
+    dp.include_router(chat.router)  # catch-all last
+
+    health = await services.openclaw.health_check()
+    logger.info("OpenClaw gateway health at startup: %s", health)
+
+    await bot.delete_webhook(drop_pending_updates=True)
+    logger.info("Starting Telegram bot polling")
+    try:
+        await dp.start_polling(bot)
+    finally:
+        await services.openclaw.aclose()
+        await bot.session.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

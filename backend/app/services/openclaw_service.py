@@ -1,0 +1,348 @@
+"""OpenClaw Gateway integration service.
+
+Integration contract — verified against the official OpenClaw documentation
+(docs.openclaw.ai, OpenClaw v2026.12.16). No fabricated endpoints, methods
+or CLI commands are used:
+
+* AI engine: the Gateway's official OpenAI-compatible HTTP API, enabled via
+  ``gateway.http.endpoints.chatCompletions.enabled: true``. Used endpoints:
+  ``POST /v1/chat/completions``, ``GET /v1/models`` and ``GET /health``.
+* Auth: ``Authorization: Bearer <OPENCLAW_GATEWAY_TOKEN>``. The token is an
+  operator-level secret and lives only in the server-side .env file.
+* Session isolation: the ``user`` field of a chat-completions request makes
+  the Gateway derive a stable session key, so repeated calls with the same
+  ``user`` value continue the same agent session. The key is derived ONLY
+  from the internal user id plus a server-side generation counter; user
+  input never reaches it. Reserved namespaces (``subagent:``, ``cron:``,
+  ``acp:``) are never used.
+* Documented error handling:
+  - HTTP 409: the session was archived -> rotate the session key and retry.
+  - HTTP 503 with code ``agent_database_starting``: retry after
+    ``Retry-After`` (bounded).
+* The Gateway listens on loopback only and must never be exposed publicly.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+import httpx
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import Settings
+from app.models.usage import UsageRecord
+from app.models.user import User
+
+logger = logging.getLogger(__name__)
+
+# Session-key prefixes the Gateway rejects with 400 (reserved namespaces).
+RESERVED_SESSION_PREFIXES = ("subagent:", "cron:", "acp:")
+
+
+@dataclass
+class OpenClawResult:
+    """Outcome of a single chat-completions call."""
+
+    ok: bool
+    text: str = ""
+    error: str | None = None
+    error_code: str | None = None
+    http_status: int | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+
+
+def _extract_message_text(message: dict) -> str:
+    """Extract text from an OpenAI-style message (str or content-parts list)."""
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for part in content:
+            if isinstance(part, dict) and part.get("type") == "text":
+                parts.append(str(part.get("text", "")))
+        return "\n".join(p for p in parts if p)
+    return ""
+
+
+class OpenClawService:
+    """Server-side client for the OpenClaw Gateway OpenAI-compatible API."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+        self._client = httpx.AsyncClient(
+            base_url=settings.openclaw_gateway_url.rstrip("/"),
+            timeout=httpx.Timeout(
+                settings.openclaw_timeout_seconds, connect=10.0
+            ),
+            headers={"Authorization": f"Bearer {settings.openclaw_gateway_token}"},
+        )
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+    # ------------------------------------------------------------------
+    # Session management
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _build_session_key(user: User) -> str:
+        """Build the server-derived session key. Never uses user input."""
+        return f"clawsaas-u{user.id.hex}-g{user.ai_session_gen}"
+
+    async def create_user_session(self, db: AsyncSession, user: User) -> str:
+        """Create (or return the existing) personal session for a user."""
+        if user.ai_session_key:
+            return user.ai_session_key
+        user.ai_session_gen += 1
+        user.ai_session_key = self._build_session_key(user)
+        await db.commit()
+        logger.info(
+            "Created OpenClaw session %s for user %s", user.ai_session_key, user.id
+        )
+        return user.ai_session_key
+
+    async def get_user_session(self, db: AsyncSession, user: User) -> str | None:
+        """Return the user's current session key, or None if not created."""
+        return user.ai_session_key
+
+    async def reset_user_session(self, db: AsyncSession, user: User) -> str:
+        """Rotate the session key, starting a fresh agent session.
+
+        The previous session remains in the Gateway store but becomes
+        unreachable (the key is never reused). This is the documented,
+        supported way to reset without inventing APIs.
+        """
+        user.ai_session_gen += 1
+        user.ai_session_key = self._build_session_key(user)
+        await db.commit()
+        logger.info("Reset OpenClaw session for user %s -> %s", user.id, user.ai_session_key)
+        return user.ai_session_key
+
+    async def delete_user_session(self, db: AsyncSession, user: User) -> None:
+        """Delete the user's session binding (GDPR account deletion).
+
+        The old session becomes unreachable. Gateway-side transcript data is
+        removed by operational purge of the OpenClaw state directory during
+        backup/restore cycles (see scripts/ and docs/ARCHITECTURE.md).
+        """
+        user.ai_session_key = None
+        await db.commit()
+        logger.info("Deleted OpenClaw session binding for user %s", user.id)
+
+    # ------------------------------------------------------------------
+    # Messaging
+    # ------------------------------------------------------------------
+
+    async def send_message(
+        self,
+        db: AsyncSession,
+        user: User,
+        text: str,
+        images: list[str] | None = None,
+    ) -> OpenClawResult:
+        """Send a message to the user's personal OpenClaw session.
+
+        ``images`` is a list of base64 data URLs (``data:image/...;base64,...``).
+        Image support requires the Gateway image policy to accept data URLs
+        (configured by install.sh under
+        ``gateway.http.endpoints.chatCompletions.images``).
+        """
+        session_key = user.ai_session_key or await self.create_user_session(db, user)
+
+        if images:
+            content: object = [{"type": "text", "text": text}]
+            for data_url in images:
+                content.append(
+                    {"type": "image_url", "image_url": {"url": data_url}}
+                )
+        else:
+            content = text
+
+        payload: dict = {
+            "model": self._settings.openclaw_model,
+            "user": session_key,
+            "messages": [{"role": "user", "content": content}],
+        }
+
+        rotated = False
+        max_attempts = self._settings.openclaw_max_retries_503 + 2
+
+        for attempt in range(max_attempts):
+            try:
+                response = await self._client.post(
+                    "/v1/chat/completions", json=payload
+                )
+            except httpx.TimeoutException:
+                logger.warning(
+                    "OpenClaw timeout for user %s session %s", user.id, session_key
+                )
+                return OpenClawResult(
+                    ok=False, error="AI request timed out", error_code="timeout"
+                )
+            except httpx.HTTPError as exc:
+                logger.error(
+                    "OpenClaw unreachable for user %s: %s", user.id, exc.__class__.__name__
+                )
+                return OpenClawResult(
+                    ok=False,
+                    error="AI service is temporarily unavailable",
+                    error_code="unreachable",
+                )
+
+            if response.status_code == 200:
+                return self._parse_success(response, user)
+
+            # Archived session -> rotate key and retry once.
+            if response.status_code == 409 and not rotated:
+                rotated = True
+                session_key = await self.reset_user_session(db, user)
+                payload["user"] = session_key
+                logger.info(
+                    "Session %s archived; rotated to %s and retrying", session_key, session_key
+                )
+                continue
+
+            # Agent database still starting -> bounded retry per Retry-After.
+            if response.status_code == 503 and attempt < max_attempts - 1:
+                retry_after = _parse_retry_after(response.headers.get("Retry-After"))
+                await asyncio.sleep(retry_after)
+                continue
+
+            error_message, error_code = _parse_error(response)
+            logger.error(
+                "OpenClaw error for user %s: status=%s code=%s",
+                user.id,
+                response.status_code,
+                error_code,
+            )
+            return OpenClawResult(
+                ok=False,
+                error=error_message,
+                error_code=error_code,
+                http_status=response.status_code,
+            )
+
+        return OpenClawResult(
+            ok=False,
+            error="AI service did not respond after retries",
+            error_code="retries_exhausted",
+        )
+
+    def _parse_success(self, response: httpx.Response, user: User) -> OpenClawResult:
+        try:
+            data = response.json()
+        except ValueError:
+            return OpenClawResult(
+                ok=False, error="Invalid response from AI service", error_code="bad_json"
+            )
+
+        choices = data.get("choices") or []
+        text = ""
+        if choices and isinstance(choices[0], dict):
+            message = choices[0].get("message") or {}
+            text = _extract_message_text(message)
+
+        usage = data.get("usage") or {}
+        return OpenClawResult(
+            ok=True,
+            text=text,
+            input_tokens=_as_int(usage.get("prompt_tokens")),
+            output_tokens=_as_int(usage.get("completion_tokens")),
+        )
+
+    # ------------------------------------------------------------------
+    # Usage / health
+    # ------------------------------------------------------------------
+
+    async def get_usage(self, db: AsyncSession, user: User) -> dict:
+        """Best-effort usage summary for the user's OpenClaw session.
+
+        The OpenClaw HTTP API does not expose per-session token usage
+        (verified: non-streaming /v1/chat/completions responses omit
+        ``usage``). Billing therefore relies on server-side request
+        counters (UsageRecord rows); token figures are best-effort.
+        """
+        month_start = datetime.now(timezone.utc).replace(
+            day=1, hour=0, minute=0, second=0, microsecond=0
+        )
+        stmt = select(
+            func.count(UsageRecord.id),
+            func.coalesce(func.sum(UsageRecord.input_tokens), 0),
+            func.coalesce(func.sum(UsageRecord.output_tokens), 0),
+            func.coalesce(func.sum(UsageRecord.cost_cents), 0),
+        ).where(
+            UsageRecord.user_id == user.id,
+            UsageRecord.created_at >= month_start,
+        )
+        row = (await db.execute(stmt)).one()
+        return {
+            "session_key": user.ai_session_key,
+            "requests_this_month": int(row[0] or 0),
+            "input_tokens": int(row[1] or 0),
+            "output_tokens": int(row[2] or 0),
+            "cost_cents": int(row[3] or 0),
+            "note": (
+                "Token figures are best-effort; the OpenClaw HTTP API does not "
+                "report per-session usage. Billing uses server-side request counts."
+            ),
+        }
+
+    async def health_check(self) -> dict:
+        """Probe the Gateway liveness endpoint (GET /health, unauthenticated).
+
+        Uses /health — NOT /v1/chat/completions — because every chat request
+        would create a session and an LLM call (documented requirement).
+        """
+        try:
+            response = await self._client.get("/health", timeout=5.0)
+            return {
+                "ok": response.status_code == 200,
+                "status": response.status_code,
+                "detail": response.text[:200],
+            }
+        except httpx.HTTPError as exc:
+            return {
+                "ok": False,
+                "status": None,
+                "detail": exc.__class__.__name__,
+            }
+
+
+def _parse_retry_after(header_value: str | None) -> float:
+    try:
+        value = float(header_value)
+    except (TypeError, ValueError):
+        return 1.0
+    return max(0.1, min(value, 10.0))
+
+
+def _parse_error(response: httpx.Response) -> tuple[str, str | None]:
+    """Extract a safe error message/code from an OpenClaw error response.
+
+    Sensitive values are redacted by the Gateway itself; we never log the
+    raw body beyond a short excerpt.
+    """
+    try:
+        data = response.json()
+        error = data.get("error") or {}
+        message = str(error.get("message") or "AI service error")
+        code = error.get("code") or error.get("type")
+        return message[:300], str(code) if code else None
+    except ValueError:
+        return "AI service error", None
+
+
+def _as_int(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return None

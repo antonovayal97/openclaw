@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>ClawSaaS — Админ-панель</title>
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+  <!-- Login view -->
+  <div id="login-view" class="login-wrap">
+    <form id="login-form" class="login-card" autocomplete="off">
+      <h1>🦞 ClawSaaS Admin</h1>
+      <p class="muted">Вход в административную панель</p>
+      <label for="login-username">Имя</label>
+      <input id="login-username" name="username" type="text" required autocomplete="username">
+      <label for="login-password">Пароль</label>
+      <input id="login-password" name="password" type="password" required autocomplete="current-password">
+      <button type="submit" class="btn primary">Войти</button>
+      <div id="login-error" class="error hidden"></div>
+    </form>
+  </div>
+
+  <!-- App view -->
+  <div id="app-view" class="hidden">
+    <header class="topbar">
+      <div class="brand">🦞 ClawSaaS Admin</div>
+      <div class="topbar-right">
+        <span id="admin-name" class="muted"></span>
+        <button id="logout-btn" class="btn">Выйти</button>
+      </div>
+    </header>
+
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="dashboard">Dashboard</button>
+      <button class="tab-btn" data-tab="users">Users</button>
+      <button class="tab-btn" data-tab="subscriptions">Subscriptions</button>
+      <button class="tab-btn" data-tab="payments">Payments</button>
+      <button class="tab-btn" data-tab="system">System</button>
+      <button class="tab-btn" data-tab="settings">Settings</button>
+    </nav>
+
+    <main>
+      <section id="tab-dashboard" class="tab">
+        <div id="dashboard-cards" class="cards"></div>
+      </section>
+
+      <section id="tab-users" class="tab hidden">
+        <div class="toolbar">
+          <input id="users-search" type="search" placeholder="Поиск: Telegram ID или username">
+          <button id="users-search-btn" class="btn">Найти</button>
+        </div>
+        <div class="table-wrap">
+          <table id="users-table">
+            <thead>
+              <tr>
+                <th>Telegram ID</th><th>Username</th><th>Регистрация</th>
+                <th>Подписка</th><th>Запросов/мес</th><th>Статус</th><th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div id="users-error" class="error hidden"></div>
+      </section>
+
+      <section id="tab-subscriptions" class="tab hidden">
+        <div class="toolbar">
+          <select id="subs-filter">
+            <option value="active">Активные</option>
+            <option value="expired">Просроченные</option>
+            <option value="cancelled">Отменённые</option>
+          </select>
+        </div>
+        <div class="table-wrap">
+          <table id="subs-table">
+            <thead>
+              <tr>
+                <th>Telegram ID</th><th>Тариф</th><th>Статус</th>
+                <th>Провайдер</th><th>Начало</th><th>Окончание</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="tab-payments" class="tab hidden">
+        <div class="table-wrap">
+          <table id="payments-table">
+            <thead>
+              <tr>
+                <th>User ID</th><th>Провайдер</th><th>Сумма</th>
+                <th>Валюта</th><th>Статус</th><th>Дата</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="tab-system" class="tab hidden">
+        <div id="system-cards" class="cards"></div>
+        <h2>Последние ошибки AI</h2>
+        <div class="table-wrap">
+          <table id="errors-table">
+            <thead>
+              <tr><th>Telegram ID</th><th>Время</th><th>Модель</th><th>Задержка, мс</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="tab-settings" class="tab hidden">
+        <h2>Тарифы</h2>
+        <div class="table-wrap">
+          <table id="plans-table">
+            <thead>
+              <tr>
+                <th>Код</th><th>Цена, €</th><th>Запросов/мес</th>
+                <th>Лимит/день</th><th>Активен</th><th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+
+        <h2>Настройки сервиса</h2>
+        <form id="settings-form" class="settings-form">
+          <label>AI model
+            <input id="set-ai-model" type="text" placeholder="openclaw/default">
+          </label>
+          <label>Support email
+            <input id="set-support-email" type="email">
+          </label>
+          <label>Service name
+            <input id="set-service-name" type="text">
+          </label>
+          <label>Системные инструкции
+            <textarea id="set-instructions" rows="6"></textarea>
+          </label>
+          <button type="submit" class="btn primary">Сохранить</button>
+          <div id="settings-msg" class="muted"></div>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <script src="assets/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,163 @@
+"""Session isolation tests: server-derived keys, reserved namespaces,
+rotation, documented error handling (409/503/timeout), and the guarantee
+that user-controlled input never reaches the session key."""
+
+import json
+
+import httpx
+
+from app.config import get_settings
+from app.services.openclaw_service import OpenClawService
+from tests.conftest import make_mock_service
+from tests.helpers import next_telegram_id
+
+
+def _ok_response():
+    return httpx.Response(
+        200, json={"choices": [{"message": {"content": "ответ"}}]}
+    )
+
+
+async def test_session_key_is_server_derived(db, user):
+    service = OpenClawService(get_settings())
+    key = await service.create_user_session(db, user)
+    assert key.startswith("clawsaas-u")
+    # Never a reserved Gateway namespace.
+    assert not any(key.startswith(p) for p in ("subagent:", "cron:", "acp:"))
+    await service.aclose()
+
+
+async def test_send_message_uses_server_session_key(db, user):
+    captured = {}
+
+    def handler(request):
+        captured["auth"] = request.headers.get("Authorization")
+        captured["body"] = json.loads(request.content)
+        return _ok_response()
+
+    service = await make_mock_service(handler)
+    key = await service.create_user_session(db, user)
+
+    result = await service.send_message(db, user, "привет")
+
+    assert result.ok and result.text == "ответ"
+    assert captured["body"]["user"] == key
+    assert captured["body"]["model"] == "openclaw/default"
+    assert captured["auth"] is not None and captured["auth"].startswith("Bearer ")
+    await service.aclose()
+
+
+async def test_sessions_are_isolated_between_users(db):
+    from app.models import User
+
+    captured_users = []
+
+    def handler(request):
+        captured_users.append(json.loads(request.content)["user"])
+        return _ok_response()
+
+    service = await make_mock_service(handler)
+
+    u1 = User(telegram_id=next_telegram_id(), username="iso1")
+    u2 = User(telegram_id=next_telegram_id(), username="iso2")
+    db.add_all([u1, u2])
+    await db.commit()
+
+    await service.create_user_session(db, u1)
+    await service.create_user_session(db, u2)
+    assert u1.ai_session_key != u2.ai_session_key
+
+    await service.send_message(db, u1, "hello")
+    await service.send_message(db, u2, "hello")
+    assert captured_users == [u1.ai_session_key, u2.ai_session_key]
+    await service.aclose()
+
+
+async def test_reset_rotates_key(db, user):
+    service = OpenClawService(get_settings())
+    key1 = await service.create_user_session(db, user)
+    key2 = await service.reset_user_session(db, user)
+    assert key1 != key2
+    await service.aclose()
+
+
+async def test_delete_unbinds_session(db, user):
+    service = OpenClawService(get_settings())
+    await service.create_user_session(db, user)
+    await service.delete_user_session(db, user)
+    assert user.ai_session_key is None
+    await service.aclose()
+
+
+async def test_409_archived_session_rotates_and_retries(db, user):
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(
+                409,
+                json={"error": {"message": "session archived", "type": "invalid_request_error"}},
+            )
+        return _ok_response()
+
+    service = await make_mock_service(handler)
+    key1 = await service.create_user_session(db, user)
+
+    result = await service.send_message(db, user, "hi")
+
+    assert result.ok
+    assert calls["n"] == 2
+    assert user.ai_session_key != key1  # rotated
+    await service.aclose()
+
+
+async def test_503_agent_database_starting_retries(db, user):
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(
+                503,
+                headers={"Retry-After": "0"},
+                json={"error": {"code": "agent_database_starting", "message": "starting"}},
+            )
+        return _ok_response()
+
+    service = await make_mock_service(handler)
+    await service.create_user_session(db, user)
+
+    result = await service.send_message(db, user, "hi")
+
+    assert result.ok
+    assert calls["n"] == 2
+    await service.aclose()
+
+
+async def test_timeout_returns_error_result(db, user):
+    def handler(request):
+        raise httpx.ReadTimeout("timeout", request=request)
+
+    service = await make_mock_service(handler)
+    await service.create_user_session(db, user)
+
+    result = await service.send_message(db, user, "hi")
+
+    assert not result.ok
+    assert result.error_code == "timeout"
+    await service.aclose()
+
+
+async def test_unreachable_gateway_returns_error(db, user):
+    def handler(request):
+        raise httpx.ConnectError("refused", request=request)
+
+    service = await make_mock_service(handler)
+    await service.create_user_session(db, user)
+
+    result = await service.send_message(db, user, "hi")
+
+    assert not result.ok
+    assert result.error_code == "unreachable"
+    await service.aclose()

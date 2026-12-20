@@ -1,0 +1,23 @@
+"""ORM models package. Importing this module registers all tables."""
+
+from app.models.user import AdminUser, User
+from app.models.subscription import Plan, Subscription, SubscriptionStatus
+from app.models.usage import UsageDaily, UsageRecord
+from app.models.payment import Payment, PaymentStatus, WebhookEvent
+from app.models.message import Message
+from app.models.system_setting import SystemSetting
+
+__all__ = [
+    "AdminUser",
+    "User",
+    "Plan",
+    "Subscription",
+    "SubscriptionStatus",
+    "UsageDaily",
+    "UsageRecord",
+    "Payment",
+    "PaymentStatus",
+    "WebhookEvent",
+    "Message",
+    "SystemSetting",
+]

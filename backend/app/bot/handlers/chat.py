@@ -1,0 +1,200 @@
+"""Chat with the personal AI assistant: text, images, documents, voice.
+
+Gating order: blocked check -> subscription -> monthly/daily limits ->
+rate limit -> parallel lock -> typing indicator -> OpenClaw call ->
+usage recording -> memory save -> reply.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import time
+from io import BytesIO
+
+from aiogram import F, Router
+from aiogram.enums import ChatAction
+from aiogram.types import Message
+from sqlalchemy import select
+
+from app.bot.common import get_user_by_telegram, send_plans
+from app.bot.context import BotServices
+from app.models import User
+from app.utils.text import split_message
+
+router = Router()
+
+TYPING_INTERVAL_SECONDS = 4.0
+MAX_TEXT_DOCUMENT_CHARS = 20000
+TEXT_DOCUMENT_MIMES = {
+    "text/plain",
+    "text/markdown",
+    "text/csv",
+    "application/json",
+    "text/x-python",
+    "text/xml",
+}
+TEXT_DOCUMENT_EXTENSIONS = (".txt", ".md", ".csv", ".json", ".py", ".xml", ".log")
+
+
+async def _typing_loop(bot, chat_id: int, stop_event: asyncio.Event) -> None:
+    while not stop_event.is_set():
+        try:
+            await bot.send_chat_action(chat_id, ChatAction.TYPING)
+        except Exception:  # noqa: BLE001 — typing is best-effort
+            pass
+        try:
+            await asyncio.wait_for(stop_event.wait(), TYPING_INTERVAL_SECONDS)
+        except asyncio.TimeoutError:
+            continue
+
+
+async def _process(
+    message: Message,
+    services: BotServices,
+    text: str,
+    images: list[str] | None = None,
+) -> None:
+    async with services.db_session_factory() as db:
+        user = await get_user_by_telegram(db, message.from_user.id)
+        if user is None:
+            await message.answer("Сначала выполните /start")
+            return
+
+        if user.is_blocked:
+            await message.answer("⛔ Ваш доступ заблокирован. /support")
+            return
+
+        subscription = await services.subscriptions.get_active_subscription(db, user)
+        if subscription is None or subscription.plan is None:
+            await message.answer("💳 Для общения с AI нужна активная подписка.")
+            await send_plans(message, services, db)
+            return
+
+        limits = await services.usage.check_limits(db, user, subscription.plan)
+        if not limits.allowed:
+            if limits.reason == "monthly_limit":
+                await message.answer(
+                    f"🚫 исчерпан месячный лимит запросов "
+                    f"({subscription.plan.requests_per_month}). "
+                    "Продлите подписку в следующий месяц или смените тариф: /plan"
+                )
+            else:
+                await message.answer(
+                    f"🚫 исчерпан дневной лимит запросов "
+                    f"({subscription.plan.daily_request_limit}). Попробуйте завтра."
+                )
+            return
+
+        if not await services.usage.check_rate_limit(message.from_user.id):
+            await message.answer("⏱ Слишком много запросов. Подождите минуту.")
+            return
+
+        if not await services.usage.acquire_parallel_lock(message.from_user.id):
+            await message.answer("⏳ Дождитесь завершения предыдущего запроса.")
+            return
+
+        stop_event = asyncio.Event()
+        typing_task = asyncio.create_task(
+            _typing_loop(message.bot, message.chat.id, stop_event)
+        )
+        started = time.monotonic()
+        try:
+            result = await services.openclaw.send_message(db, user, text, images)
+        finally:
+            stop_event.set()
+            await typing_task
+            await services.usage.release_parallel_lock(message.from_user.id)
+
+        latency_ms = int((time.monotonic() - started) * 1000)
+        await services.usage.record(
+            db,
+            user.id,
+            status="ok" if result.ok else "error",
+            input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens,
+            latency_ms=latency_ms,
+            model=services.settings.openclaw_model,
+        )
+
+        if result.ok:
+            await services.memory.save_message(db, user.id, "user", text)
+            await services.memory.save_message(
+                db, user.id, "assistant", result.text or ""
+            )
+            for part in split_message(result.text or "(пустой ответ)"):
+                await message.answer(part)
+        else:
+            await message.answer(
+                f"⚠️ {result.error or 'Ошибка AI-сервиса'}\nПопробуйте ещё раз позже."
+            )
+
+
+@router.message(F.text & ~F.text.startswith("/"))
+async def handle_text(message: Message, services: BotServices) -> None:
+    await _process(message, services, message.text or "")
+
+
+@router.message(F.photo)
+async def handle_photo(message: Message, services: BotServices) -> None:
+    photo = message.photo[-1]
+    max_bytes = services.settings.max_upload_mb * 1024 * 1024
+    if photo.file_size and photo.file_size > max_bytes:
+        await message.answer(
+            f"🖼 Изображение слишком большое (максимум {services.settings.max_upload_mb} МБ)."
+        )
+        return
+
+    tg_file = await message.bot.get_file(photo.file_id)
+    buffer = BytesIO()
+    await message.bot.download_file(tg_file.file_path, buffer)
+    data = buffer.getvalue()
+    data_url = "data:image/jpeg;base64," + base64.b64encode(data).decode()
+
+    await _process(
+        message,
+        services,
+        message.caption or "Опиши, что на изображении.",
+        images=[data_url],
+    )
+
+
+@router.message(F.document)
+async def handle_document(message: Message, services: BotServices) -> None:
+    document = message.document
+    max_bytes = services.settings.max_upload_mb * 1024 * 1024
+    if document.file_size and document.file_size > max_bytes:
+        await message.answer(
+            f"📄 Документ слишком большой (максимум {services.settings.max_upload_mb} МБ)."
+        )
+        return
+
+    mime = document.mime_type or ""
+    name = document.file_name or ""
+    is_text_doc = mime in TEXT_DOCUMENT_MIMES or name.lower().endswith(TEXT_DOCUMENT_EXTENSIONS)
+
+    if not is_text_doc:
+        await message.answer(
+            "📄 Бинарные документы (PDF, DOCX и т.п.) пока не поддерживаются "
+            "текущим интерфейсом OpenClaw. Отправьте текст или изображение — "
+            "текстовые документы (TXT, MD, CSV, JSON) поддерживаются."
+        )
+        return
+
+    tg_file = await message.bot.get_file(document.file_id)
+    buffer = BytesIO()
+    await message.bot.download_file(tg_file.file_path, buffer)
+    content = buffer.getvalue().decode("utf-8", errors="replace")[:MAX_TEXT_DOCUMENT_CHARS]
+
+    prompt = f"[Документ: {name}]\n{content}"
+    if message.caption:
+        prompt += f"\n\nВопрос: {message.caption}"
+    await _process(message, services, prompt)
+
+
+@router.message(F.voice)
+async def handle_voice(message: Message, services: BotServices) -> None:
+    await message.answer(
+        "🎤 Голосовые сообщения не поддерживаются выбранной моделью и интеграцией. "
+        "Отправьте, пожалуйста, текстом."
+    )

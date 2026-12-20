@@ -1,0 +1,380 @@
+#!/usr/bin/env bash
+#
+# ClawSaaS installer — Ubuntu 24.04 LTS
+#
+# Fully automates deployment on a clean VPS:
+#   OS/root/resource checks -> packages -> Docker -> app user -> directories
+#   -> .env with generated secrets -> OpenClaw (official installer) ->
+#   PostgreSQL/Redis/backend/bot (docker compose) -> migrations ->
+#   nginx + HTTPS (Let's Encrypt) -> backup cron -> healthchecks.
+#
+# Idempotent: re-running never destroys data and never overwrites existing
+# secrets without explicit confirmation.
+#
+# Usage:
+#   chmod +x install.sh
+#   sudo ./install.sh
+
+set -euo pipefail
+
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+INSTALL_DIR="/srv/clawsaas"
+APP_USER="clawsaas"
+BACKUP_DIR="$INSTALL_DIR/backups"
+
+log()  { printf '\033[1;32m[clawsaas]\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m[clawsaas]\033[0m %s\n' "$*"; }
+die()  { printf '\033[1;31m[clawsaas]\033[0m %s\n' "$*" >&2; exit 1; }
+
+confirm() {
+  local prompt="$1" default="${2:-n}" reply
+  if [[ "$default" == "y" ]]; then
+    read -r -p "$prompt [Y/n]: " reply || true
+    [[ -z "$reply" || "$reply" =~ ^[Yy] ]]
+  else
+    read -r -p "$prompt [y/N]: " reply || true
+    [[ "$reply" =~ ^[Yy] ]]
+  fi
+}
+
+gen_secret() { openssl rand -hex "$1"; }
+
+# ======================================================================
+# 1. Pre-flight checks
+# ======================================================================
+
+log "Step 1/9: pre-flight checks"
+
+[[ $EUID -eq 0 ]] || die "Run as root: sudo ./install.sh"
+[[ -t 0 ]] || die "An interactive terminal is required."
+
+if [[ -r /etc/os-release ]]; then
+  # shellcheck disable=SC1091
+  . /etc/os-release
+  if [[ "${ID:-}" != "ubuntu" || "${VERSION_ID:-}" != "24.04" ]]; then
+    warn "Tested on Ubuntu 24.04 LTS (detected: ${ID:-?} ${VERSION_ID:-?})."
+    confirm "Continue anyway?" n || die "Aborted by user."
+  fi
+fi
+
+MEM_GB=$(( $(awk '/MemTotal/ {print $2}' /proc/meminfo) / 1024 / 1024 ))
+if [[ $MEM_GB -lt 2 ]]; then
+  warn "RAM: ${MEM_GB}GB (2GB+ recommended)."
+fi
+
+FREE_GB="$(df -BG --output=avail / | tail -1 | tr -dc '0-9')"
+if [[ $FREE_GB -lt 10 ]]; then
+  warn "Free disk on /: ${FREE_GB}GB (10GB+ recommended)."
+fi
+
+log "Checks passed."
+
+# ======================================================================
+# 2. Interactive configuration
+# ======================================================================
+
+log "Step 2/9: configuration"
+
+read -r -p "Project name [clawsaas]: " PROJECT_NAME
+PROJECT_NAME="${PROJECT_NAME:-clawsaas}"
+
+while true; do
+  read -r -p "Domain (e.g. clawsaaS.example.com): " DOMAIN
+  [[ "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$ ]] && break
+  warn "Invalid domain. Try again."
+done
+
+while true; do
+  read -r -p "Admin email (for Let's Encrypt): " ADMIN_EMAIL
+  [[ "$ADMIN_EMAIL" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]] && break
+  warn "Invalid email. Try again."
+done
+
+while true; do
+  read -r -p "Telegram Bot Token (from @BotFather): " TELEGRAM_BOT_TOKEN
+  [[ "$TELEGRAM_BOT_TOKEN" =~ ^[0-9]+:[A-Za-z0-9_-]{30,}$ ]] && break
+  warn "Token must look like 123456:AAAA... (30+ chars). Try again."
+done
+
+while true; do
+  read -r -p "OpenAI API Key (sk-...): " OPENAI_API_KEY
+  [[ "$OPENAI_API_KEY" =~ ^sk- ]] && break
+  warn "Key should start with 'sk-'. Try again (or paste another provider key later)."
+done
+
+# ======================================================================
+# 3. System packages
+# ======================================================================
+
+log "Step 3/9: system packages"
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+if confirm "Run 'apt-get upgrade' now?" y; then
+  apt-get upgrade -y -qq -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"
+fi
+apt-get install -y -qq git curl openssl ca-certificates gnupg lsb-release certbot
+
+# Docker (official convenience script)
+if ! command -v docker >/dev/null 2>&1; then
+  log "Installing Docker..."
+  curl -fsSL https://get.docker.com | bash
+else
+  log "Docker already installed: $(docker --version)"
+fi
+docker compose version >/dev/null 2>&1 || die "Docker Compose plugin is missing."
+
+# ======================================================================
+# 4. Application user and directories
+# ======================================================================
+
+log "Step 4/9: application user and directories"
+
+if ! id "$APP_USER" >/dev/null 2>&1; then
+  useradd --create-home --shell /bin/bash "$APP_USER"
+  log "Created system user: $APP_USER"
+else
+  log "User $APP_USER already exists."
+fi
+# Lingering: required for the OpenClaw systemd user service to run at boot.
+loginctl enable-linger "$APP_USER"
+
+mkdir -p "$INSTALL_DIR" "$BACKUP_DIR" "$INSTALL_DIR/certbot-webroot" "$INSTALL_DIR/nginx/conf.d"
+chmod 700 "$BACKUP_DIR"
+
+# Copy project files (never overwrite .env, backups or data)
+if [[ "$PROJECT_DIR" != "$INSTALL_DIR" ]]; then
+  log "Copying project to $INSTALL_DIR..."
+  rsync -a --exclude '.env' --exclude 'backups/' --exclude 'data/' \
+    --exclude '__pycache__/' --exclude '.git/' \
+    "$PROJECT_DIR"/ "$INSTALL_DIR"/
+fi
+chown -R "$APP_USER:$APP_USER" "$INSTALL_DIR" 2>/dev/null || true
+chmod +x "$INSTALL_DIR"/install.sh "$INSTALL_DIR"/manage.sh "$INSTALL_DIR"/scripts/*.sh
+
+# ======================================================================
+# 5. .env with generated secrets (idempotent)
+# ======================================================================
+
+log "Step 5/9: environment configuration"
+
+ENV_FILE="$INSTALL_DIR/.env"
+if [[ -f "$ENV_FILE" ]]; then
+  warn ".env already exists — existing secrets will be KEPT."
+  if confirm "Regenerate secrets anyway? (POSTGRES_PASSWORD, SECRET_KEY, tokens)" n; then
+    SECRET_KEY="$(gen_secret 32)"
+    OPENCLAW_GATEWAY_TOKEN="$(gen_secret 32)"
+    POSTGRES_PASSWORD="$(gen_secret 24)"
+    ADMIN_PASSWORD="$(gen_secret 12)"
+    sed -i \
+      -e "s|^SECRET_KEY=.*|SECRET_KEY=${SECRET_KEY}|" \
+      -e "s|^OPENCLAW_GATEWAY_TOKEN=.*|OPENCLAW_GATEWAY_TOKEN=${OPENCLAW_GATEWAY_TOKEN}|" \
+      -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${POSTGRES_PASSWORD}|" \
+      -e "s|^ADMIN_PASSWORD=.*|ADMIN_PASSWORD=${ADMIN_PASSWORD}|" \
+      "$ENV_FILE"
+    log "Secrets regenerated."
+  fi
+else
+  SECRET_KEY="$(gen_secret 32)"
+  OPENCLAW_GATEWAY_TOKEN="$(gen_secret 32)"
+  POSTGRES_PASSWORD="$(gen_secret 24)"
+  ADMIN_PASSWORD="$(gen_secret 12)"
+
+  cat > "$ENV_FILE" <<EOF
+# ClawSaaS environment — generated by install.sh on $(date -u +%Y-%m-%dT%H:%M:%SZ)
+APP_NAME=${PROJECT_NAME}
+ENVIRONMENT=production
+DEBUG=false
+
+DATABASE_URL=postgresql+asyncpg://clawsaas:${POSTGRES_PASSWORD}@127.0.0.1:5432/clawsaas
+POSTGRES_USER=clawsaas
+POSTGRES_DB=clawsaas
+POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+
+REDIS_URL=redis://127.0.0.1:6379/0
+
+TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
+
+OPENCLAW_GATEWAY_URL=http://127.0.0.1:18789
+OPENCLAW_GATEWAY_TOKEN=${OPENCLAW_GATEWAY_TOKEN}
+OPENCLAW_MODEL=openclaw/default
+OPENCLAW_TIMEOUT_SECONDS=120
+
+SECRET_KEY=${SECRET_KEY}
+ADMIN_USERNAME=admin
+ADMIN_PASSWORD=${ADMIN_PASSWORD}
+ADMIN_SESSION_TTL_HOURS=12
+
+PAYMENT_PROVIDER=stub
+PAYMENT_STUB_SECRET=$(gen_secret 32)
+
+MAX_UPLOAD_MB=20
+BOT_RATE_LIMIT_PER_MINUTE=10
+API_RATE_LIMIT_PER_MINUTE=60
+
+DOMAIN=${DOMAIN}
+ADMIN_EMAIL=${ADMIN_EMAIL}
+PROJECT_NAME=${PROJECT_NAME}
+EOF
+  chmod 600 "$ENV_FILE"
+  log ".env created with generated secrets (mode 600)."
+fi
+
+# ======================================================================
+# 6. OpenClaw (official installer, as the app user)
+# ======================================================================
+
+log "Step 6/9: OpenClaw installation"
+
+if ! sudo -u "$APP_USER" bash -lc 'command -v openclaw' >/dev/null 2>&1; then
+  log "Installing OpenClaw via the official installer (--no-onboard)..."
+  sudo -u "$APP_USER" bash -lc 'curl -fsSL https://openclaw.ai/install.sh | bash -s -- --no-onboard'
+else
+  log "OpenClaw already installed: $(sudo -u "$APP_USER" bash -lc 'openclaw --version' 2>/dev/null || echo '?')"
+fi
+
+OPENCLAW_HOME="$(sudo -u "$APP_USER" bash -lc 'echo $HOME')"
+OPENCLAW_CONFIG="$OPENCLAW_HOME/.openclaw/openclaw.json"
+
+if [[ -f "$OPENCLAW_CONFIG" ]]; then
+  warn "openclaw.json already exists — keeping it."
+  if confirm "Overwrite openclaw.json with the ClawSaaS template? (backups are kept)" n; then
+    cp "$OPENCLAW_CONFIG" "$OPENCLAW_CONFIG.bak.$(date +%s)"
+    rm -f "$OPENCLAW_CONFIG"
+  fi
+fi
+
+if [[ ! -f "$OPENCLAW_CONFIG" ]]; then
+  log "Writing openclaw.json (gateway token, chat completions API, OpenAI key)..."
+  # Contract verified against docs.openclaw.ai (v2026.12.16):
+  #  - env.vars.OPENAI_API_KEY  (providers/openai/setup)
+  #  - gateway.auth.mode/token  (gateway/openai-http-api)
+  #  - gateway.http.endpoints.chatCompletions.enabled
+  sudo -u "$APP_USER" bash -lc "umask 077 && cat > '$OPENCLAW_CONFIG' <<JSON
+{
+  \"env\": { \"vars\": { \"OPENAI_API_KEY\": \"${OPENAI_API_KEY}\" } },
+  \"gateway\": {
+    \"auth\": { \"mode\": \"token\", \"token\": \"${OPENCLAW_GATEWAY_TOKEN}\" },
+    \"http\": {
+      \"endpoints\": {
+        \"chatCompletions\": {
+          \"enabled\": true,
+          \"images\": {
+            \"allowUrl\": true,
+            \"allowedMimes\": [\"image/jpeg\", \"image/png\", \"image/gif\", \"image/webp\"],
+            \"maxBytes\": 10485760
+          }
+        }
+      }
+    }
+  },
+  \"agents\": { \"defaults\": { \"model\": { \"primary\": \"openai/gpt-5.6\" } } }
+}
+JSON"
+  chmod 600 "$OPENCLAW_CONFIG" 2>/dev/null || true
+fi
+
+# Gateway service
+if ! sudo -u "$APP_USER" bash -lc 'openclaw gateway status' >/dev/null 2>&1; then
+  log "Installing and starting the OpenClaw gateway service..."
+  sudo -u "$APP_USER" bash -lc 'openclaw gateway install && openclaw gateway start' || true
+fi
+
+log "Waiting for the Gateway to become healthy..."
+for i in $(seq 1 30); do
+  if curl -fsS --max-time 3 http://127.0.0.1:18789/health >/dev/null 2>&1; then
+    log "Gateway is healthy."
+    break
+  fi
+  [[ $i -eq 30 ]] && die "Gateway did not become healthy in 90s. Check: sudo -u clawsaas openclaw gateway status"
+  sleep 3
+done
+
+# ======================================================================
+# 7. Database, backend, bot
+# ======================================================================
+
+log "Step 7/9: PostgreSQL, Redis, backend, bot"
+
+cd "$INSTALL_DIR"
+docker compose up -d postgres redis
+
+log "Waiting for PostgreSQL..."
+for i in $(seq 1 30); do
+  if docker compose exec -T postgres pg_isready -h 127.0.0.1 -U clawsaas >/dev/null 2>&1; then
+    break
+  fi
+  [[ $i -eq 30 ]] && die "PostgreSQL did not start in time."
+  sleep 2
+done
+
+log "Running database migrations..."
+docker compose run --rm backend alembic upgrade head
+
+log "Starting backend and bot..."
+docker compose up -d backend bot
+
+# ======================================================================
+# 8. Nginx + HTTPS
+# ======================================================================
+
+log "Step 8/9: nginx and HTTPS"
+
+sed "s/__DOMAIN__/${DOMAIN}/g" "$INSTALL_DIR/nginx/conf.d/clawsaas.conf.template" \
+  > "$INSTALL_DIR/nginx/conf.d/clawsaas.conf"
+
+if [[ ! -d "/etc/letsencrypt/live/${DOMAIN}" ]]; then
+  log "Requesting Let's Encrypt certificate (standalone)..."
+  certbot certonly --standalone -d "$DOMAIN" \
+    --agree-tos --non-interactive -m "$ADMIN_EMAIL" || \
+    warn "Certificate request failed. Ensure DNS for $DOMAIN points here, then run: certbot certonly --standalone -d $DOMAIN -m $ADMIN_EMAIL --agree-tos --non-interactive"
+else
+  log "Certificate for $DOMAIN already exists — skipping issuance."
+fi
+
+docker compose up -d nginx
+
+# Firewall (only if ufw is active; never touch SSH rules)
+if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
+  ufw allow 80/tcp >/dev/null 2>&1 || true
+  ufw allow 443/tcp >/dev/null 2>&1 || true
+  log "ufw: allowed 80/443."
+fi
+
+# Daily backup cron
+cat > /etc/cron.d/clawsaas-backup <<EOF
+# ClawSaaS daily backup
+0 3 * * * root INSTALL_DIR=$INSTALL_DIR $INSTALL_DIR/scripts/backup.sh >> /var/log/clawsaas-backup.log 2>&1
+EOF
+chmod 644 /etc/cron.d/clawsaas-backup
+log "Daily backup cron installed (03:00)."
+
+# ======================================================================
+# 9. Final verification
+# ======================================================================
+
+log "Step 9/9: final verification"
+
+"$INSTALL_DIR/scripts/healthcheck.sh" || warn "Some healthchecks failed — review output above."
+
+cat <<EOF
+
+======================================================================
+ ClawSaaS installation complete!
+
+   Site:        https://${DOMAIN}
+   Admin panel: https://${DOMAIN}/admin
+                login: admin / see ADMIN_PASSWORD in ${ENV_FILE}
+   Bot:         running (Telegram polling)
+   Gateway:     http://127.0.0.1:18789 (loopback only)
+
+ Management:
+   ./manage.sh status | restart | update | backup | restore | logs | uninstall
+
+ Next steps:
+   1. Verify DNS for ${DOMAIN} points to this server.
+   2. Open the bot in Telegram and send /start.
+   3. Replace the stub payment provider before real commercial use
+      (PAYMENT_PROVIDER in ${ENV_FILE}).
+======================================================================
+EOF

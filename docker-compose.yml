@@ -1,0 +1,91 @@
+# ClawSaaS — production stack.
+#
+# All services use host networking and bind to loopback only:
+#   - PostgreSQL: 127.0.0.1:5432 (never published)
+#   - Redis:      127.0.0.1:6379 (never published)
+#   - Backend:    127.0.0.1:8000 (behind nginx)
+#   - OpenClaw Gateway runs natively on the host at 127.0.0.1:18789
+#     (installed by install.sh via the official installer; NOT a compose
+#     service, so the backend can reach it on loopback).
+#   - Nginx:      public 80/443 (the only public surface)
+
+name: clawsaas
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    network_mode: host
+    command: postgres -c listen_addresses=127.0.0.1 -c port=5432
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-clawsaas}
+      POSTGRES_DB: ${POSTGRES_DB:-clawsaas}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-clawsaas}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    network_mode: host
+    command: redis-server --bind 127.0.0.1 --protected-mode yes --appendonly yes
+    volumes:
+      - redis-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "-h", "127.0.0.1", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    image: clawsaas-backend:latest
+    network_mode: host
+    command: uvicorn app.main:app --host 127.0.0.1 --port 8000
+    env_file: .env
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/live', timeout=5)",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  bot:
+    build: ./backend
+    image: clawsaas-backend:latest
+    network_mode: host
+    command: python -m app.bot.main
+    env_file: .env
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_started
+
+  nginx:
+    image: nginx:1.27-alpine
+    network_mode: host
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./admin:/srv/clawsaas/admin:ro
+      - ./certbot-webroot:/var/www/certbot:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_started
+
+volumes:
+  postgres-data:
+  redis-data:
