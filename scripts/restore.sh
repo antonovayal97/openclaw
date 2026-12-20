@@ -30,7 +30,7 @@ if [[ $# -ge 1 ]]; then
   SELECTED="$BACKUP_DIR/$1"
 else
   echo "Available backups (newest first):"
-  select_backup="$(ls -1dt "$BACKUP_DIR"/2* 2>/dev/null | head -20)"
+  select_backup="$(ls -1dt "$BACKUP_DIR"/2* 2>/dev/null | head -20 || true)"
   if [[ -z "$select_backup" ]]; then
     die "No backups found in $BACKUP_DIR"
   fi

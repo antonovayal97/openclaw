@@ -235,7 +235,11 @@ log "Step 6/9: OpenClaw installation"
 
 if ! sudo -u "$APP_USER" bash -lc 'command -v openclaw' >/dev/null 2>&1; then
   # 1. Node.js system-wide (root). Required: Node 24.16+ / 26.
-  NODE_MAJOR="$(node -v 2>/dev/null | sed 's/^v//' | cut -d. -f1)"
+  # NOTE: no pipelines inside the assignment — with `set -euo pipefail`
+  # a missing `node` would abort the script silently.
+  NODE_VERSION="$(node -v 2>/dev/null || true)"
+  NODE_MAJOR="${NODE_VERSION#v}"
+  NODE_MAJOR="${NODE_MAJOR%%.*}"
   if [[ -z "$NODE_MAJOR" || "$NODE_MAJOR" -lt 24 ]]; then
     log "Installing Node.js 24 system-wide (NodeSource)..."
     curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
