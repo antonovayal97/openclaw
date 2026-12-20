@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 import httpx
@@ -49,6 +49,7 @@ class OpenClawResult:
 
     ok: bool
     text: str = ""
+    images: list[str] = field(default_factory=list)
     error: str | None = None
     error_code: str | None = None
     http_status: int | None = None
@@ -68,6 +69,32 @@ def _extract_message_text(message: dict) -> str:
                 parts.append(str(part.get("text", "")))
         return "\n".join(p for p in parts if p)
     return ""
+
+
+def _extract_message_images(message: dict) -> list[str]:
+    """Extract inline image references from an OpenAI-style message.
+
+    Returns the ``url`` of every ``image_url`` content part (data URLs or
+    http(s) URLs). OpenClaw's chat-completions surface is text-oriented, so
+    this is usually empty; it is best-effort support for responses that
+    inline generated images instead of silently dropping them.
+    """
+    content = message.get("content")
+    if not isinstance(content, list):
+        return []
+    images: list[str] = []
+    for part in content:
+        if not isinstance(part, dict) or part.get("type") != "image_url":
+            continue
+        image_url = part.get("image_url")
+        url: object = None
+        if isinstance(image_url, dict):
+            url = image_url.get("url")
+        elif isinstance(image_url, str):
+            url = image_url
+        if isinstance(url, str) and url:
+            images.append(url)
+    return images
 
 
 class OpenClawService:
@@ -244,14 +271,17 @@ class OpenClawService:
 
         choices = data.get("choices") or []
         text = ""
+        images: list[str] = []
         if choices and isinstance(choices[0], dict):
             message = choices[0].get("message") or {}
             text = _extract_message_text(message)
+            images = _extract_message_images(message)
 
         usage = data.get("usage") or {}
         return OpenClawResult(
             ok=True,
             text=text,
+            images=images,
             input_tokens=_as_int(usage.get("prompt_tokens")),
             output_tokens=_as_int(usage.get("completion_tokens")),
         )

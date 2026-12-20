@@ -9,18 +9,21 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import logging
 import time
 from io import BytesIO
 
 from aiogram import F, Router
 from aiogram.enums import ChatAction
-from aiogram.types import Message
+from aiogram.types import InputFile, Message
 from sqlalchemy import select
 
 from app.bot.common import get_user_by_telegram, send_plans
 from app.bot.context import BotServices
 from app.models import User
 from app.utils.text import split_message
+
+logger = logging.getLogger(__name__)
 
 router = Router()
 
@@ -47,6 +50,43 @@ async def _typing_loop(bot, chat_id: int, stop_event: asyncio.Event) -> None:
             await asyncio.wait_for(stop_event.wait(), TYPING_INTERVAL_SECONDS)
         except asyncio.TimeoutError:
             continue
+
+
+IMAGE_MIME_EXTENSIONS = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/gif": "gif",
+    "image/webp": "webp",
+}
+
+
+async def _deliver_images(message: Message, images: list[str]) -> None:
+    """Send images the agent returned inline with its response.
+
+    OpenClaw's chat-completions surface is text-oriented, so this is usually
+    a no-op; it delivers ``image_url`` content parts (data URLs or remote
+    URLs) when a response inlines generated media. Local filesystem paths
+    cannot be delivered here: the bot container has no access to the
+    OpenClaw workspace on the host.
+    """
+    for image_ref in images:
+        try:
+            if image_ref.startswith("data:"):
+                header, _, payload = image_ref.partition(",")
+                mime = header[len("data:"):].split(";", 1)[0] or "image/png"
+                data = base64.b64decode(payload)
+                ext = IMAGE_MIME_EXTENSIONS.get(mime, "png")
+                await message.answer_photo(InputFile(data, filename=f"image.{ext}"))
+            elif image_ref.startswith(("http://", "https://")):
+                await message.answer_photo(image_ref)
+            else:
+                logger.warning(
+                    "Not delivering agent image: local path %r is not reachable "
+                    "from the bot container",
+                    image_ref,
+                )
+        except Exception:  # noqa: BLE001 — media delivery is best-effort
+            logger.exception("Failed to deliver agent image")
 
 
 async def _process(
@@ -124,6 +164,8 @@ async def _process(
             )
             for part in split_message(result.text or "(пустой ответ)"):
                 await message.answer(part)
+            if result.images:
+                await _deliver_images(message, result.images)
         else:
             await message.answer(
                 f"⚠️ {result.error or 'Ошибка AI-сервиса'}\nПопробуйте ещё раз позже."
