@@ -10,8 +10,11 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import mimetypes
+import re
 import time
 from io import BytesIO
+from pathlib import Path
 
 from aiogram import F, Router
 from aiogram.enums import ChatAction
@@ -89,6 +92,96 @@ async def _deliver_images(message: Message, images: list[str]) -> None:
             logger.exception("Failed to deliver agent image")
 
 
+# Markdown file links to the local filesystem: [name](file:///path/to/file).
+MARKDOWN_FILE_LINK_RE = re.compile(r"\[([^\]]*)\]\((file://[^)\s]+)\)")
+# MEDIA: directives: MEDIA:file:///path/to/file
+MEDIA_DIRECTIVE_RE = re.compile(r"MEDIA:\s*(file://[^\s]+)")
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
+MAX_DELIVERED_FILE_BYTES = 20 * 1024 * 1024
+
+
+def _extract_file_references(text: str) -> list[str]:
+    """Return ``file://`` references the agent included in its reply.
+
+    Covers Markdown file links (``[name](file:///path)``) and ``MEDIA:``
+    directives. The agent saves generated media into its OpenClaw workspace
+    and links to it; these are delivered as photos/documents below.
+    """
+    refs = [m.group(2) for m in MARKDOWN_FILE_LINK_RE.finditer(text)]
+    refs += [m.group(1) for m in MEDIA_DIRECTIVE_RE.finditer(text)]
+    return refs
+
+
+def _strip_file_references(text: str) -> str:
+    """Remove file references from the reply text for display.
+
+    The referenced files are delivered separately, so the raw ``file://``
+    links would only add noise (Telegram shows them as literal text).
+    """
+    text = MARKDOWN_FILE_LINK_RE.sub(r"\1", text)
+    return MEDIA_DIRECTIVE_RE.sub("", text)
+
+
+def _resolve_workspace_file(raw_ref: str, workspace: Path) -> Path | None:
+    """Resolve a ``file://`` reference to a path inside the workspace.
+
+    Returns None for anything outside the workspace (path traversal), for
+    malformed references, and for missing files.
+    """
+    path_str = raw_ref.removeprefix("file://")
+    if not path_str:
+        return None
+    try:
+        candidate = Path(path_str).resolve()
+        candidate.relative_to(workspace.resolve())
+    except (ValueError, OSError):
+        return None
+    if not candidate.is_file():
+        return None
+    return candidate
+
+
+async def _deliver_referenced_files(
+    message: Message, text: str, workspace_dir: str
+) -> None:
+    """Read and send files the agent referenced in its reply.
+
+    The OpenClaw workspace is mounted read-only into the bot container at the
+    same path, so ``file://`` links in the reply can be resolved and sent.
+    """
+    refs = _extract_file_references(text)
+    if not refs:
+        return
+    workspace = Path(workspace_dir)
+    for raw_ref in refs:
+        path = _resolve_workspace_file(raw_ref, workspace)
+        if path is None:
+            logger.warning(
+                "Skipping agent file reference (outside workspace or missing): %r",
+                raw_ref,
+            )
+            continue
+        try:
+            if path.stat().st_size > MAX_DELIVERED_FILE_BYTES:
+                logger.warning("Skipping oversized agent file: %s", path)
+                continue
+            data = path.read_bytes()
+        except OSError:
+            logger.exception("Failed to read agent file: %s", path)
+            continue
+        mime, _ = mimetypes.guess_type(str(path))
+        is_image = path.suffix.lower() in IMAGE_EXTENSIONS or (
+            mime or ""
+        ).startswith("image/")
+        try:
+            if is_image:
+                await message.answer_photo(InputFile(data, filename=path.name))
+            else:
+                await message.answer_document(InputFile(data, filename=path.name))
+        except Exception:  # noqa: BLE001 — media delivery is best-effort
+            logger.exception("Failed to send agent file: %s", path)
+
+
 async def _process(
     message: Message,
     services: BotServices,
@@ -158,12 +251,15 @@ async def _process(
         )
 
         if result.ok:
+            reply_text = result.text or ""
             await services.memory.save_message(db, user.id, "user", text)
-            await services.memory.save_message(
-                db, user.id, "assistant", result.text or ""
-            )
-            for part in split_message(result.text or "(пустой ответ)"):
+            await services.memory.save_message(db, user.id, "assistant", reply_text)
+            display_text = _strip_file_references(reply_text)
+            for part in split_message(display_text or "(пустой ответ)"):
                 await message.answer(part)
+            await _deliver_referenced_files(
+                message, reply_text, services.settings.openclaw_workspace_dir
+            )
             if result.images:
                 await _deliver_images(message, result.images)
         else:

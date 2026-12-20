@@ -67,6 +67,12 @@ services:
     network_mode: host
     command: python -m app.bot.main
     env_file: .env
+    # Read-only access to the OpenClaw agent workspace so generated media
+    # referenced in replies (file:// links) can be delivered to users.
+    # Mounted at the SAME path it has on the host; override with
+    # OPENCLAW_WORKSPACE_DIR in .env if the agent workspace lives elsewhere.
+    volumes:
+      - ${OPENCLAW_WORKSPACE_DIR:-/home/clawsaas/.openclaw/workspace}:${OPENCLAW_WORKSPACE_DIR:-/home/clawsaas/.openclaw/workspace}:ro
     restart: unless-stopped
     depends_on:
       backend:

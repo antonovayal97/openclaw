@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     openclaw_model: str = "openclaw/default"
     openclaw_timeout_seconds: float = 120.0
     openclaw_max_retries_503: int = 2
+    # Workspace where the OpenClaw agent saves generated media. Mounted
+    # read-only into the bot container at the SAME path, so ``file://`` links
+    # the agent puts in its replies can be resolved and delivered to users.
+    openclaw_workspace_dir: str = "/home/clawsaas/.openclaw/workspace"
 
     # --- Application security ---
     secret_key: str = ""
