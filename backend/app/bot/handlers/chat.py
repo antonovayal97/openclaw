@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import logging
 import mimetypes
 import re
@@ -167,14 +168,17 @@ def _resolve_workspace_file(raw_ref: str, workspace: Path) -> Path | None:
 
 
 async def _deliver_referenced_files(
-    message: Message, text: str, workspace_dir: str
+    message: Message, text: str, workspace_dir: str, sent_hashes: set[bytes]
 ) -> None:
     """Read and send files the agent referenced in its reply.
 
     The OpenClaw workspace is mounted read-only into the bot container at the
     same path, so ``file://`` links and bare filenames in the reply can be
     resolved and sent. A file referenced more than once (e.g. as both a
-    ``file://`` link and a bare name) is sent only once.
+    ``file://`` link and a bare name) is sent only once. ``sent_hashes``
+    tracks content already delivered in this reply (shared with the gateway
+    media path) so the same image is not sent twice when the agent references
+    it both as a workspace file and via a gateway media link.
     """
     refs = _extract_file_references(text)
     if not refs:
@@ -200,6 +204,11 @@ async def _deliver_referenced_files(
         except OSError:
             logger.exception("Failed to read agent file: %s", path)
             continue
+        content_hash = hashlib.sha256(data).digest()
+        if content_hash in sent_hashes:
+            logger.info("Skipping duplicate agent file content: %s", path)
+            continue
+        sent_hashes.add(content_hash)
         mime, _ = mimetypes.guess_type(str(path))
         is_image = path.suffix.lower() in IMAGE_EXTENSIONS or (
             mime or ""
@@ -229,13 +238,15 @@ def _strip_gateway_media(text: str) -> str:
 
 
 async def _deliver_gateway_media(
-    message: Message, services: BotServices, text: str
+    message: Message, services: BotServices, text: str, sent_hashes: set[bytes]
 ) -> None:
     """Fetch media referenced by gateway links and send it to the chat.
 
     The agent sometimes references generated media via the Gateway's media
     endpoint (/api/chat/media/outgoing/...). The bot can reach the Gateway on
     loopback and has its token, so it fetches the file and sends it.
+    ``sent_hashes`` tracks content already delivered in this reply (shared
+    with the workspace file path) so the same image is not sent twice.
     """
     paths = _extract_gateway_media(text)
     if not paths:
@@ -245,6 +256,11 @@ async def _deliver_gateway_media(
         if media is None:
             continue
         data, content_type = media
+        content_hash = hashlib.sha256(data).digest()
+        if content_hash in sent_hashes:
+            logger.info("Skipping duplicate gateway media content: %s", media_path)
+            continue
+        sent_hashes.add(content_hash)
         mime = content_type.split(";", 1)[0].strip().lower()
         is_image = mime.startswith("image/")
         ext = IMAGE_MIME_EXTENSIONS.get(mime, "bin")
@@ -334,10 +350,11 @@ async def _process(
             display_text = _strip_gateway_media(display_text)
             for part in split_message(display_text or "(пустой ответ)"):
                 await message.answer(part)
+            sent_hashes: set[bytes] = set()
             await _deliver_referenced_files(
-                message, reply_text, services.settings.openclaw_workspace_dir
+                message, reply_text, services.settings.openclaw_workspace_dir, sent_hashes
             )
-            await _deliver_gateway_media(message, services, reply_text)
+            await _deliver_gateway_media(message, services, reply_text, sent_hashes)
             if result.images:
                 await _deliver_images(message, result.images)
         else:

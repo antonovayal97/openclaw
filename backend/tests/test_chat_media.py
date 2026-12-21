@@ -7,6 +7,7 @@ the user; the same file referenced twice must be sent only once.
 """
 
 from app.bot.handlers.chat import (
+    _deliver_gateway_media,
     _deliver_images,
     _deliver_referenced_files,
     _extract_file_references,
@@ -93,7 +94,7 @@ async def test_deliver_bare_image_as_photo(tmp_path):
     message = _FakeMessage()
 
     await _deliver_referenced_files(
-        message, "Да, готово — луна сгенерирована. Файл: moon.jpg", str(tmp_path)
+        message, "Да, готово — луна сгенерирована. Файл: moon.jpg", str(tmp_path), set()
     )
 
     assert len(message.photos) == 1
@@ -108,7 +109,7 @@ async def test_deliver_same_file_twice_sends_once(tmp_path):
         f"[moon.jpg](file://{tmp_path}/moon.jpg) и moon.jpg — ещё раз moon.jpg"
     )
 
-    await _deliver_referenced_files(message, text, str(tmp_path))
+    await _deliver_referenced_files(message, text, str(tmp_path), set())
 
     assert len(message.photos) == 1
 
@@ -117,7 +118,7 @@ async def test_deliver_document_as_document(tmp_path):
     (tmp_path / "report.pdf").write_bytes(b"%PDF-1.4 fake")
     message = _FakeMessage()
 
-    await _deliver_referenced_files(message, "Вот отчёт: report.pdf", str(tmp_path))
+    await _deliver_referenced_files(message, "Вот отчёт: report.pdf", str(tmp_path), set())
 
     assert len(message.documents) == 1
     assert message.documents[0].filename == "report.pdf"
@@ -128,7 +129,7 @@ async def test_deliver_missing_file_sends_nothing(tmp_path):
     message = _FakeMessage()
 
     await _deliver_referenced_files(
-        message, "Файл moon.jpg не найден", str(tmp_path)
+        message, "Файл moon.jpg не найден", str(tmp_path), set()
     )
 
     assert message.photos == []
@@ -169,8 +170,76 @@ async def test_deliver_outside_workspace_sends_nothing(tmp_path):
     try:
         message = _FakeMessage()
         await _deliver_referenced_files(
-            message, f"file://{outside}", str(tmp_path / "workspace")
+            message, f"file://{outside}", str(tmp_path / "workspace"), set()
         )
         assert message.photos == []
     finally:
         outside.unlink(missing_ok=True)
+
+
+# --- cross-path content deduplication ------------------------------------
+
+
+class _FakeOpenClaw:
+    """Minimal stand-in for OpenClawService.fetch_media."""
+
+    def __init__(self, media: tuple[bytes, str] | None):
+        self._media = media
+
+    async def fetch_media(self, media_path: str):
+        return self._media
+
+
+class _FakeServices:
+    def __init__(self, media):
+        self.openclaw = _FakeOpenClaw(media)
+
+
+async def test_workspace_file_and_gateway_media_same_content_sent_once(tmp_path):
+    # The agent references the same image both as a workspace file and via a
+    # gateway media link; the user must receive it exactly once.
+    import hashlib
+
+    data = b"\xff\xd8\xff\xe0same-image-bytes"
+    (tmp_path / "laptop.jpg").write_bytes(data)
+    message = _FakeMessage()
+    sent_hashes: set[bytes] = set()
+    text = (
+        "Готово. Файл: laptop.jpg "
+        "[/api/chat/media/outgoing/abc/full](/api/chat/media/outgoing/abc/full)"
+    )
+
+    await _deliver_referenced_files(message, text, str(tmp_path), sent_hashes)
+    await _deliver_gateway_media(
+        message, _FakeServices((data, "image/jpeg")), text, sent_hashes
+    )
+
+    assert len(message.photos) == 1
+    assert hashlib.sha256(data).digest() in sent_hashes
+
+
+async def test_gateway_media_skipped_when_content_already_sent(tmp_path):
+    import hashlib
+
+    data = b"\xff\xd8\xff\xe0already-sent"
+    message = _FakeMessage()
+    sent_hashes = {hashlib.sha256(data).digest()}
+    text = "[/api/chat/media/outgoing/abc/full](/api/chat/media/outgoing/abc/full)"
+
+    await _deliver_gateway_media(
+        message, _FakeServices((data, "image/jpeg")), text, sent_hashes
+    )
+
+    assert message.photos == []
+
+
+async def test_gateway_media_different_content_still_sent(tmp_path):
+    message = _FakeMessage()
+    sent_hashes = {b"other-content-hash"}
+    text = "[/api/chat/media/outgoing/abc/full](/api/chat/media/outgoing/abc/full)"
+
+    await _deliver_gateway_media(
+        message, _FakeServices((b"\xff\xd8new-image", "image/jpeg")), text, sent_hashes
+    )
+
+    assert len(message.photos) == 1
