@@ -10,7 +10,7 @@
 
 set -euo pipefail
 
-INSTALL_DIR="${INSTALL_DIR:-/srv/clawsaas}"
+INSTALL_DIR="${INSTALL_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 BACKUP_DIR="$INSTALL_DIR/backups"
 
 cd "$INSTALL_DIR"

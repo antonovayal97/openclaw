@@ -13,7 +13,7 @@
 
 set -euo pipefail
 
-INSTALL_DIR="/srv/clawsaas"
+INSTALL_DIR="${INSTALL_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 APP_USER="clawsaas"
 
 cd "$INSTALL_DIR"
@@ -102,7 +102,7 @@ cmd_uninstall() {
 
 WARNING: this removes the ClawSaaS deployment:
   - stops and removes containers and the backend image
-  - optionally removes /srv/clawsaas (including the database volume)
+  - optionally removes $INSTALL_DIR (including the database volume)
 
 BACKUPS ARE NEVER DELETED AUTOMATICALLY. They stay in $INSTALL_DIR/backups
 unless you explicitly remove them yourself.
@@ -113,7 +113,7 @@ EOF
   log "Stopping services..."
   docker compose down --remove-orphans || true
 
-  read -r -p "Also remove /srv/clawsaas INCLUDING database volumes? [y/N]: " remove_data
+  read -r -p "Also remove $INSTALL_DIR INCLUDING database volumes? [y/N]: " remove_data
   if [[ "$remove_data" =~ ^[Yy] ]]; then
     read -r -p "This DESTROYS the database. Type DESTROY: " confirm2
     if [[ "$confirm2" == "DESTROY" ]]; then

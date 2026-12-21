@@ -18,7 +18,7 @@
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-INSTALL_DIR="/srv/clawsaas"
+INSTALL_DIR="${INSTALL_DIR:-/srv/clawsaas}"
 APP_USER="clawsaas"
 BACKUP_DIR="$INSTALL_DIR/backups"
 
