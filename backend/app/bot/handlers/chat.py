@@ -18,7 +18,7 @@ from pathlib import Path
 
 from aiogram import F, Router
 from aiogram.enums import ChatAction
-from aiogram.types import InputFile, Message
+from aiogram.types import BufferedInputFile, Message
 from sqlalchemy import select
 
 from app.bot.common import get_user_by_telegram, send_plans
@@ -79,7 +79,9 @@ async def _deliver_images(message: Message, images: list[str]) -> None:
                 mime = header[len("data:"):].split(";", 1)[0] or "image/png"
                 data = base64.b64decode(payload)
                 ext = IMAGE_MIME_EXTENSIONS.get(mime, "png")
-                await message.answer_photo(InputFile(data, filename=f"image.{ext}"))
+                await message.answer_photo(
+                    BufferedInputFile(data, filename=f"image.{ext}")
+                )
             elif image_ref.startswith(("http://", "https://")):
                 await message.answer_photo(image_ref)
             else:
@@ -100,19 +102,33 @@ MEDIA_DIRECTIVE_RE = re.compile(r"MEDIA:\s*(file://[^\s]+)")
 GATEWAY_MEDIA_MD_RE = re.compile(r"\[([^\]]*)\]\((/api/chat/media/[^)\s]+)\)")
 # Bare gateway media paths: /api/chat/media/outgoing/...
 GATEWAY_MEDIA_BARE_RE = re.compile(r"/api/chat/media/[^\s)]+")
+# Bare filenames with a deliverable extension mentioned in plain text
+# ("Файл: moon.jpg"). The agent does not always emit a file:// link; such
+# names are resolved against the workspace root like file:// references.
+# The lookbehind keeps matches inside URLs, paths and longer words out.
+BARE_FILE_RE = re.compile(
+    r"(?<![\w/.-])"
+    r"((?:[\w.-]+/)*[\w.-]+\.(?:jpg|jpeg|png|gif|webp|bmp|mp3|ogg|wav|m4a"
+    r"|mp4|mov|webm|pdf|txt|md|csv|json|zip|docx|xlsx|pptx))"
+    r"\b",
+    re.IGNORECASE,
+)
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
 MAX_DELIVERED_FILE_BYTES = 20 * 1024 * 1024
 
 
 def _extract_file_references(text: str) -> list[str]:
-    """Return ``file://`` references the agent included in its reply.
+    """Return file references the agent included in its reply.
 
-    Covers Markdown file links (``[name](file:///path)``) and ``MEDIA:``
-    directives. The agent saves generated media into its OpenClaw workspace
-    and links to it; these are delivered as photos/documents below.
+    Covers Markdown file links (``[name](file:///path)``), ``MEDIA:``
+    directives, and bare filenames with a known extension (``moon.jpg``)
+    that the agent mentions in plain text. The agent saves generated media
+    into its OpenClaw workspace and links to it; these are delivered as
+    photos/documents below.
     """
     refs = [m.group(2) for m in MARKDOWN_FILE_LINK_RE.finditer(text)]
     refs += [m.group(1) for m in MEDIA_DIRECTIVE_RE.finditer(text)]
+    refs += [m.group(1) for m in BARE_FILE_RE.finditer(text)]
     return refs
 
 
@@ -127,16 +143,21 @@ def _strip_file_references(text: str) -> str:
 
 
 def _resolve_workspace_file(raw_ref: str, workspace: Path) -> Path | None:
-    """Resolve a ``file://`` reference to a path inside the workspace.
+    """Resolve a file reference to a path inside the workspace.
 
-    Returns None for anything outside the workspace (path traversal), for
-    malformed references, and for missing files.
+    Accepts ``file://`` references and bare names or relative paths (which
+    the agent mentions in plain text), the latter resolved against the
+    workspace root. Returns None for anything outside the workspace (path
+    traversal), for malformed references, and for missing files.
     """
     path_str = raw_ref.removeprefix("file://")
     if not path_str:
         return None
+    candidate = Path(path_str)
+    if not candidate.is_absolute():
+        candidate = workspace / candidate
     try:
-        candidate = Path(path_str).resolve()
+        candidate = candidate.resolve()
         candidate.relative_to(workspace.resolve())
     except (ValueError, OSError):
         return None
@@ -151,12 +172,15 @@ async def _deliver_referenced_files(
     """Read and send files the agent referenced in its reply.
 
     The OpenClaw workspace is mounted read-only into the bot container at the
-    same path, so ``file://`` links in the reply can be resolved and sent.
+    same path, so ``file://`` links and bare filenames in the reply can be
+    resolved and sent. A file referenced more than once (e.g. as both a
+    ``file://`` link and a bare name) is sent only once.
     """
     refs = _extract_file_references(text)
     if not refs:
         return
     workspace = Path(workspace_dir)
+    delivered: set[Path] = set()
     for raw_ref in refs:
         path = _resolve_workspace_file(raw_ref, workspace)
         if path is None:
@@ -165,6 +189,9 @@ async def _deliver_referenced_files(
                 raw_ref,
             )
             continue
+        if path in delivered:
+            continue
+        delivered.add(path)
         try:
             if path.stat().st_size > MAX_DELIVERED_FILE_BYTES:
                 logger.warning("Skipping oversized agent file: %s", path)
@@ -179,9 +206,9 @@ async def _deliver_referenced_files(
         ).startswith("image/")
         try:
             if is_image:
-                await message.answer_photo(InputFile(data, filename=path.name))
+                await message.answer_photo(BufferedInputFile(data, filename=path.name))
             else:
-                await message.answer_document(InputFile(data, filename=path.name))
+                await message.answer_document(BufferedInputFile(data, filename=path.name))
         except Exception:  # noqa: BLE001 — media delivery is best-effort
             logger.exception("Failed to send agent file: %s", path)
 
@@ -224,9 +251,9 @@ async def _deliver_gateway_media(
         filename = f"media.{ext}"
         try:
             if is_image:
-                await message.answer_photo(InputFile(data, filename=filename))
+                await message.answer_photo(BufferedInputFile(data, filename=filename))
             else:
-                await message.answer_document(InputFile(data, filename=filename))
+                await message.answer_document(BufferedInputFile(data, filename=filename))
         except Exception:  # noqa: BLE001 — media delivery is best-effort
             logger.exception("Failed to send gateway media %s", media_path)
 

@@ -1,0 +1,176 @@
+"""Delivery of agent-generated media referenced in chat replies.
+
+The agent saves generated files into its OpenClaw workspace and mentions
+them in replies — sometimes as ``file://`` links or ``MEDIA:`` directives,
+sometimes as bare filenames ("Файл: moon.jpg"). All of these must reach
+the user; the same file referenced twice must be sent only once.
+"""
+
+from app.bot.handlers.chat import (
+    _deliver_images,
+    _deliver_referenced_files,
+    _extract_file_references,
+    _resolve_workspace_file,
+)
+
+
+class _FakeMessage:
+    """Records what the handler tries to send to the chat."""
+
+    def __init__(self) -> None:
+        self.photos: list = []
+        self.documents: list = []
+
+    async def answer_photo(self, photo, **kwargs):
+        self.photos.append(photo)
+
+    async def answer_document(self, document, **kwargs):
+        self.documents.append(document)
+
+
+# --- reference extraction -------------------------------------------------
+
+
+def test_extract_bare_filename():
+    assert _extract_file_references("Готово! Файл: moon.jpg") == ["moon.jpg"]
+
+
+def test_extract_bare_filename_with_subdirectory():
+    refs = _extract_file_references("saved at images/moon.png")
+    assert refs == ["images/moon.png"]
+
+
+def test_extract_all_reference_kinds():
+    text = (
+        "[отчёт](file:///home/u/.openclaw/workspace/report.pdf) "
+        "MEDIA:file:///home/u/.openclaw/workspace/photo.png "
+        "и moon.jpg"
+    )
+    refs = _extract_file_references(text)
+    assert "file:///home/u/.openclaw/workspace/report.pdf" in refs
+    assert "file:///home/u/.openclaw/workspace/photo.png" in refs
+    assert "moon.jpg" in refs
+
+
+def test_extract_ignores_urls_and_paths():
+    # URLs and absolute paths are handled by the gateway/inline-image
+    # paths, not here: the lookbehind blocks matches glued to "/".
+    assert _extract_file_references("https://cdn.example.com/img/moon.jpg") == []
+    assert _extract_file_references("/var/data/moon.jpg") == []
+    # Bare extension without a name is not a reference.
+    assert _extract_file_references("поддерживаются .pdf файлы") == []
+    # A standalone token with an extension is a reference, even if odd.
+    assert _extract_file_references("catmoon.jpg") == ["catmoon.jpg"]
+
+
+# --- workspace resolution -------------------------------------------------
+
+
+def test_resolve_bare_name_inside_workspace(tmp_path):
+    (tmp_path / "moon.jpg").write_bytes(b"x")
+    assert _resolve_workspace_file("moon.jpg", tmp_path) == (tmp_path / "moon.jpg").resolve()
+
+
+def test_resolve_file_url_inside_workspace(tmp_path):
+    (tmp_path / "moon.jpg").write_bytes(b"x")
+    ref = f"file://{tmp_path}/moon.jpg"
+    assert _resolve_workspace_file(ref, tmp_path) == (tmp_path / "moon.jpg").resolve()
+
+
+def test_resolve_rejects_traversal_and_missing(tmp_path):
+    (tmp_path / "moon.jpg").write_bytes(b"x")
+    assert _resolve_workspace_file("../../etc/passwd", tmp_path) is None
+    assert _resolve_workspace_file("file:///etc/passwd", tmp_path) is None
+    assert _resolve_workspace_file("missing.jpg", tmp_path) is None
+    assert _resolve_workspace_file("file://", tmp_path) is None
+
+
+# --- delivery -------------------------------------------------------------
+
+
+async def test_deliver_bare_image_as_photo(tmp_path):
+    (tmp_path / "moon.jpg").write_bytes(b"\xff\xd8fake-jpeg-bytes")
+    message = _FakeMessage()
+
+    await _deliver_referenced_files(
+        message, "Да, готово — луна сгенерирована. Файл: moon.jpg", str(tmp_path)
+    )
+
+    assert len(message.photos) == 1
+    assert message.photos[0].filename == "moon.jpg"
+    assert message.documents == []
+
+
+async def test_deliver_same_file_twice_sends_once(tmp_path):
+    (tmp_path / "moon.jpg").write_bytes(b"\xff\xd8fake-jpeg-bytes")
+    message = _FakeMessage()
+    text = (
+        f"[moon.jpg](file://{tmp_path}/moon.jpg) и moon.jpg — ещё раз moon.jpg"
+    )
+
+    await _deliver_referenced_files(message, text, str(tmp_path))
+
+    assert len(message.photos) == 1
+
+
+async def test_deliver_document_as_document(tmp_path):
+    (tmp_path / "report.pdf").write_bytes(b"%PDF-1.4 fake")
+    message = _FakeMessage()
+
+    await _deliver_referenced_files(message, "Вот отчёт: report.pdf", str(tmp_path))
+
+    assert len(message.documents) == 1
+    assert message.documents[0].filename == "report.pdf"
+    assert message.photos == []
+
+
+async def test_deliver_missing_file_sends_nothing(tmp_path):
+    message = _FakeMessage()
+
+    await _deliver_referenced_files(
+        message, "Файл moon.jpg не найден", str(tmp_path)
+    )
+
+    assert message.photos == []
+    assert message.documents == []
+
+
+async def test_deliver_inline_data_url_image():
+    import base64
+
+    message = _FakeMessage()
+    payload = base64.b64encode(b"\x89PNG fake").decode()
+
+    await _deliver_images(message, [f"data:image/png;base64,{payload}"])
+
+    assert len(message.photos) == 1
+    assert message.photos[0].filename == "image.png"
+
+
+async def test_deliver_inline_http_url_image():
+    message = _FakeMessage()
+
+    await _deliver_images(message, ["https://example.com/moon.jpg"])
+
+    assert message.photos == ["https://example.com/moon.jpg"]
+
+
+async def test_deliver_local_path_image_is_skipped():
+    message = _FakeMessage()
+
+    await _deliver_images(message, ["/home/u/.openclaw/workspace/moon.jpg"])
+
+    assert message.photos == []
+
+
+async def test_deliver_outside_workspace_sends_nothing(tmp_path):
+    outside = tmp_path.parent / "outside-secret.jpg"
+    outside.write_bytes(b"secret")
+    try:
+        message = _FakeMessage()
+        await _deliver_referenced_files(
+            message, f"file://{outside}", str(tmp_path / "workspace")
+        )
+        assert message.photos == []
+    finally:
+        outside.unlink(missing_ok=True)
