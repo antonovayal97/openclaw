@@ -42,6 +42,9 @@ logger = logging.getLogger(__name__)
 # Session-key prefixes the Gateway rejects with 400 (reserved namespaces).
 RESERVED_SESSION_PREFIXES = ("subagent:", "cron:", "acp:")
 
+# Upper bound for media fetched from the Gateway (generated images etc.).
+MAX_MEDIA_BYTES = 20 * 1024 * 1024
+
 
 @dataclass
 class OpenClawResult:
@@ -285,6 +288,35 @@ class OpenClawService:
             input_tokens=_as_int(usage.get("prompt_tokens")),
             output_tokens=_as_int(usage.get("completion_tokens")),
         )
+
+    async def fetch_media(self, media_path: str) -> tuple[bytes, str] | None:
+        """Fetch a media file from the Gateway (e.g. /api/chat/media/outgoing/...).
+
+        Returns ``(content, content_type)`` or ``None`` on failure.
+        """
+        try:
+            response = await self._client.get(media_path)
+        except httpx.HTTPError as exc:
+            logger.warning(
+                "Gateway media fetch failed for %s: %s",
+                media_path,
+                exc.__class__.__name__,
+            )
+            return None
+        if response.status_code != 200:
+            logger.warning(
+                "Gateway media %s returned HTTP %s", media_path, response.status_code
+            )
+            return None
+        if len(response.content) > MAX_MEDIA_BYTES:
+            logger.warning(
+                "Gateway media %s too large (%d bytes)",
+                media_path,
+                len(response.content),
+            )
+            return None
+        content_type = response.headers.get("content-type", "application/octet-stream")
+        return response.content, content_type
 
     # ------------------------------------------------------------------
     # Usage / health

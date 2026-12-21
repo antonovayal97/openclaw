@@ -96,6 +96,10 @@ async def _deliver_images(message: Message, images: list[str]) -> None:
 MARKDOWN_FILE_LINK_RE = re.compile(r"\[([^\]]*)\]\((file://[^)\s]+)\)")
 # MEDIA: directives: MEDIA:file:///path/to/file
 MEDIA_DIRECTIVE_RE = re.compile(r"MEDIA:\s*(file://[^\s]+)")
+# Gateway media links: [name](/api/chat/media/outgoing/...)
+GATEWAY_MEDIA_MD_RE = re.compile(r"\[([^\]]*)\]\((/api/chat/media/[^)\s]+)\)")
+# Bare gateway media paths: /api/chat/media/outgoing/...
+GATEWAY_MEDIA_BARE_RE = re.compile(r"/api/chat/media/[^\s)]+")
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
 MAX_DELIVERED_FILE_BYTES = 20 * 1024 * 1024
 
@@ -182,6 +186,51 @@ async def _deliver_referenced_files(
             logger.exception("Failed to send agent file: %s", path)
 
 
+def _extract_gateway_media(text: str) -> list[str]:
+    """Return gateway media paths (/api/chat/media/...) from the reply."""
+    paths = [m.group(2) for m in GATEWAY_MEDIA_MD_RE.finditer(text)]
+    stripped = GATEWAY_MEDIA_MD_RE.sub("", text)
+    for m in GATEWAY_MEDIA_BARE_RE.finditer(stripped):
+        paths.append(m.group(0))
+    return paths
+
+
+def _strip_gateway_media(text: str) -> str:
+    """Remove gateway media links from the reply text for display."""
+    text = GATEWAY_MEDIA_MD_RE.sub(r"\1", text)
+    return GATEWAY_MEDIA_BARE_RE.sub("", text)
+
+
+async def _deliver_gateway_media(
+    message: Message, services: BotServices, text: str
+) -> None:
+    """Fetch media referenced by gateway links and send it to the chat.
+
+    The agent sometimes references generated media via the Gateway's media
+    endpoint (/api/chat/media/outgoing/...). The bot can reach the Gateway on
+    loopback and has its token, so it fetches the file and sends it.
+    """
+    paths = _extract_gateway_media(text)
+    if not paths:
+        return
+    for media_path in paths:
+        media = await services.openclaw.fetch_media(media_path)
+        if media is None:
+            continue
+        data, content_type = media
+        mime = content_type.split(";", 1)[0].strip().lower()
+        is_image = mime.startswith("image/")
+        ext = IMAGE_MIME_EXTENSIONS.get(mime, "bin")
+        filename = f"media.{ext}"
+        try:
+            if is_image:
+                await message.answer_photo(InputFile(data, filename=filename))
+            else:
+                await message.answer_document(InputFile(data, filename=filename))
+        except Exception:  # noqa: BLE001 — media delivery is best-effort
+            logger.exception("Failed to send gateway media %s", media_path)
+
+
 async def _process(
     message: Message,
     services: BotServices,
@@ -255,11 +304,13 @@ async def _process(
             await services.memory.save_message(db, user.id, "user", text)
             await services.memory.save_message(db, user.id, "assistant", reply_text)
             display_text = _strip_file_references(reply_text)
+            display_text = _strip_gateway_media(display_text)
             for part in split_message(display_text or "(пустой ответ)"):
                 await message.answer(part)
             await _deliver_referenced_files(
                 message, reply_text, services.settings.openclaw_workspace_dir
             )
+            await _deliver_gateway_media(message, services, reply_text)
             if result.images:
                 await _deliver_images(message, result.images)
         else:
