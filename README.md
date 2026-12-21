@@ -339,6 +339,7 @@ clawsaas/
 | Симптом | Действие |
 |---|---|
 | Бот не отвечает | `sudo ./manage.sh logs bot`; проверьте `TELEGRAM_BOT_TOKEN` |
+| Сгенерированная картинка/файл не пришёл | `sudo ./manage.sh logs bot`: ищите `Skipping agent file reference` или `workspace ... is not present`; проверьте, что workspace OpenClaw смонтирован в контейнер бота (`OPENCLAW_WORKSPACE_DIR` в `.env` + volume в `docker-compose.yml`) и агент сохранил файл туда |
 | `openclaw gateway` не поднят | `sudo -u clawsaas openclaw gateway status`; `openclaw doctor` |
 | 503 `agent_database_starting` | Нормально сразу после старта Gateway; ретраит автоматически |
 | `/api/health` degraded | `sudo ./manage.sh status`; смотрите checks |

@@ -64,7 +64,7 @@ IMAGE_MIME_EXTENSIONS = {
 }
 
 
-async def _deliver_images(message: Message, images: list[str]) -> None:
+async def _deliver_images(message: Message, images: list[str]) -> tuple[int, int]:
     """Send images the agent returned inline with its response.
 
     OpenClaw's chat-completions surface is text-oriented, so this is usually
@@ -72,7 +72,12 @@ async def _deliver_images(message: Message, images: list[str]) -> None:
     URLs) when a response inlines generated media. Local filesystem paths
     cannot be delivered here: the bot container has no access to the
     OpenClaw workspace on the host.
+
+    Returns ``(referenced, delivered)`` so the caller can tell the user when
+    the agent inlined images that could not be sent, instead of failing
+    silently.
     """
+    delivered = 0
     for image_ref in images:
         try:
             if image_ref.startswith("data:"):
@@ -83,8 +88,10 @@ async def _deliver_images(message: Message, images: list[str]) -> None:
                 await message.answer_photo(
                     BufferedInputFile(data, filename=f"image.{ext}")
                 )
+                delivered += 1
             elif image_ref.startswith(("http://", "https://")):
                 await message.answer_photo(image_ref)
+                delivered += 1
             else:
                 logger.warning(
                     "Not delivering agent image: local path %r is not reachable "
@@ -93,6 +100,7 @@ async def _deliver_images(message: Message, images: list[str]) -> None:
                 )
         except Exception:  # noqa: BLE001 — media delivery is best-effort
             logger.exception("Failed to deliver agent image")
+    return (len(images), delivered)
 
 
 # Markdown file links to the local filesystem: [name](file:///path/to/file).
@@ -169,7 +177,7 @@ def _resolve_workspace_file(raw_ref: str, workspace: Path) -> Path | None:
 
 async def _deliver_referenced_files(
     message: Message, text: str, workspace_dir: str, sent_hashes: set[bytes]
-) -> None:
+) -> tuple[int, int]:
     """Read and send files the agent referenced in its reply.
 
     The OpenClaw workspace is mounted read-only into the bot container at the
@@ -179,12 +187,26 @@ async def _deliver_referenced_files(
     tracks content already delivered in this reply (shared with the gateway
     media path) so the same image is not sent twice when the agent references
     it both as a workspace file and via a gateway media link.
+
+    Returns ``(referenced, delivered)``: how many file references the reply
+    contained and how many files were actually sent. ``referenced > 0`` with
+    ``delivered == 0`` means the agent pointed at media the bot could not
+    deliver (missing file, outside the workspace, or a send error); the
+    caller uses this to inform the user instead of failing silently.
     """
     refs = _extract_file_references(text)
     if not refs:
-        return
+        return (0, 0)
     workspace = Path(workspace_dir)
-    delivered: set[Path] = set()
+    if not workspace.is_dir():
+        logger.warning(
+            "Agent referenced %d file(s) but workspace %s is not present in "
+            "the bot container — check the OPENCLAW_WORKSPACE_DIR mount",
+            len(refs),
+            workspace_dir,
+        )
+    delivered_paths: set[Path] = set()
+    delivered = 0
     for raw_ref in refs:
         path = _resolve_workspace_file(raw_ref, workspace)
         if path is None:
@@ -193,9 +215,9 @@ async def _deliver_referenced_files(
                 raw_ref,
             )
             continue
-        if path in delivered:
+        if path in delivered_paths:
             continue
-        delivered.add(path)
+        delivered_paths.add(path)
         try:
             if path.stat().st_size > MAX_DELIVERED_FILE_BYTES:
                 logger.warning("Skipping oversized agent file: %s", path)
@@ -208,7 +230,6 @@ async def _deliver_referenced_files(
         if content_hash in sent_hashes:
             logger.info("Skipping duplicate agent file content: %s", path)
             continue
-        sent_hashes.add(content_hash)
         mime, _ = mimetypes.guess_type(str(path))
         is_image = path.suffix.lower() in IMAGE_EXTENSIONS or (
             mime or ""
@@ -218,8 +239,14 @@ async def _deliver_referenced_files(
                 await message.answer_photo(BufferedInputFile(data, filename=path.name))
             else:
                 await message.answer_document(BufferedInputFile(data, filename=path.name))
+            # Mark the content as delivered only once the send succeeded, so a
+            # failed send does not block the gateway-media fallback for the
+            # same image from being attempted.
+            sent_hashes.add(content_hash)
+            delivered += 1
         except Exception:  # noqa: BLE001 — media delivery is best-effort
             logger.exception("Failed to send agent file: %s", path)
+    return (len(refs), delivered)
 
 
 def _extract_gateway_media(text: str) -> list[str]:
@@ -239,7 +266,7 @@ def _strip_gateway_media(text: str) -> str:
 
 async def _deliver_gateway_media(
     message: Message, services: BotServices, text: str, sent_hashes: set[bytes]
-) -> None:
+) -> tuple[int, int]:
     """Fetch media referenced by gateway links and send it to the chat.
 
     The agent sometimes references generated media via the Gateway's media
@@ -247,10 +274,14 @@ async def _deliver_gateway_media(
     loopback and has its token, so it fetches the file and sends it.
     ``sent_hashes`` tracks content already delivered in this reply (shared
     with the workspace file path) so the same image is not sent twice.
+
+    Returns ``(referenced, delivered)`` so the caller can inform the user when
+    gateway media could not be sent.
     """
     paths = _extract_gateway_media(text)
     if not paths:
-        return
+        return (0, 0)
+    delivered = 0
     for media_path in paths:
         media = await services.openclaw.fetch_media(media_path)
         if media is None:
@@ -260,7 +291,6 @@ async def _deliver_gateway_media(
         if content_hash in sent_hashes:
             logger.info("Skipping duplicate gateway media content: %s", media_path)
             continue
-        sent_hashes.add(content_hash)
         mime = content_type.split(";", 1)[0].strip().lower()
         is_image = mime.startswith("image/")
         ext = IMAGE_MIME_EXTENSIONS.get(mime, "bin")
@@ -270,8 +300,12 @@ async def _deliver_gateway_media(
                 await message.answer_photo(BufferedInputFile(data, filename=filename))
             else:
                 await message.answer_document(BufferedInputFile(data, filename=filename))
+            # Mark the content as delivered only once the send succeeded.
+            sent_hashes.add(content_hash)
+            delivered += 1
         except Exception:  # noqa: BLE001 — media delivery is best-effort
             logger.exception("Failed to send gateway media %s", media_path)
+    return (len(paths), delivered)
 
 
 async def _process(
@@ -351,12 +385,28 @@ async def _process(
             for part in split_message(display_text or "(пустой ответ)"):
                 await message.answer(part)
             sent_hashes: set[bytes] = set()
-            await _deliver_referenced_files(
+            file_refs, file_delivered = await _deliver_referenced_files(
                 message, reply_text, services.settings.openclaw_workspace_dir, sent_hashes
             )
-            await _deliver_gateway_media(message, services, reply_text, sent_hashes)
+            gateway_refs, gateway_delivered = await _deliver_gateway_media(
+                message, services, reply_text, sent_hashes
+            )
+            inline_refs = inline_delivered = 0
             if result.images:
-                await _deliver_images(message, result.images)
+                inline_refs, inline_delivered = await _deliver_images(
+                    message, result.images
+                )
+            # The agent referenced generated media but nothing reached the chat:
+            # tell the user instead of failing silently. Without this the user
+            # sees the text (e.g. "Вот картинка:") and wonders where the image
+            # is — the failure would only exist in the bot logs.
+            if (
+                file_refs + gateway_refs + inline_refs > 0
+                and file_delivered + gateway_delivered + inline_delivered == 0
+            ):
+                await message.answer(
+                    "⚠️ Не удалось прикрепить файл. Попробуйте ещё раз."
+                )
         else:
             await message.answer(
                 f"⚠️ {result.error or 'Ошибка AI-сервиса'}\nПопробуйте ещё раз позже."

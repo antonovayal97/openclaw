@@ -243,3 +243,82 @@ async def test_gateway_media_different_content_still_sent(tmp_path):
     )
 
     assert len(message.photos) == 1
+
+
+# --- delivery outcome counts ----------------------------------------------
+# The handlers return (referenced, delivered) so _process can tell the user
+# when the agent referenced media that never reached the chat, instead of
+# failing silently. referenced > 0 with delivered == 0 is the failure signal.
+
+
+async def test_deliver_referenced_returns_counts(tmp_path):
+    (tmp_path / "moon.jpg").write_bytes(b"\xff\xd8fake-jpeg-bytes")
+    message = _FakeMessage()
+
+    referenced, delivered = await _deliver_referenced_files(
+        message, "Готово. Файл: moon.jpg", str(tmp_path), set()
+    )
+
+    assert referenced == 1
+    assert delivered == 1
+    assert len(message.photos) == 1
+
+
+async def test_deliver_missing_file_reports_zero_delivered(tmp_path):
+    message = _FakeMessage()
+
+    referenced, delivered = await _deliver_referenced_files(
+        message, "Файл: moon.jpg не найден", str(tmp_path), set()
+    )
+
+    assert referenced == 1
+    assert delivered == 0
+    assert message.photos == []
+
+
+async def test_no_references_reports_zero_counts(tmp_path):
+    message = _FakeMessage()
+
+    referenced, delivered = await _deliver_referenced_files(
+        message, "Просто текст без вложений", str(tmp_path), set()
+    )
+
+    assert referenced == 0
+    assert delivered == 0
+
+
+async def test_failed_send_does_not_block_gateway_fallback(tmp_path):
+    # A workspace file whose Telegram send fails must NOT be recorded as
+    # delivered, so the gateway-media fallback for the same image is still
+    # attempted: the dedup hash is only added after a successful send.
+    import hashlib
+
+    data = b"\xff\xd8\xff\xe0same-image-bytes"
+    (tmp_path / "img.jpg").write_bytes(data)
+
+    class _FailingMessage(_FakeMessage):
+        async def answer_photo(self, photo, **kwargs):
+            raise RuntimeError("telegram unavailable")
+
+    message = _FailingMessage()
+    sent_hashes: set[bytes] = set()
+
+    referenced, delivered = await _deliver_referenced_files(
+        message, "Файл: img.jpg", str(tmp_path), sent_hashes
+    )
+
+    assert referenced == 1
+    assert delivered == 0
+    assert hashlib.sha256(data).digest() not in sent_hashes
+
+    fallback_message = _FakeMessage()
+    gw_referenced, gw_delivered = await _deliver_gateway_media(
+        fallback_message,
+        _FakeServices((data, "image/jpeg")),
+        "[img](/api/chat/media/outgoing/abc/full)",
+        sent_hashes,
+    )
+
+    assert gw_referenced == 1
+    assert gw_delivered == 1
+    assert len(fallback_message.photos) == 1
