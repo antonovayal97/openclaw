@@ -405,7 +405,8 @@ async def _process(
                 and file_delivered + gateway_delivered + inline_delivered == 0
             ):
                 await message.answer(
-                    "⚠️ Не удалось прикрепить файл. Попробуйте ещё раз."
+                    "⚠️ Не удалось прикрепить файл. Если ошибка повторяется — "
+                    "обратитесь в /support."
                 )
         else:
             await message.answer(
