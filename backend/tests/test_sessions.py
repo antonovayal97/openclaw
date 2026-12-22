@@ -65,7 +65,11 @@ async def test_send_message_appends_media_directive(db, user):
     assert result.ok
     sent = captured["body"]["messages"][0]["content"]
     assert "сгенерируй картинку" in sent
-    assert "MEDIA:file://" in sent
+    # The directive steers the agent to the bare-filename contract (the
+    # platform consumes MEDIA: lines as channel attachments) and carries the
+    # workspace path so the agent never guesses it.
+    assert "Файл:" in sent
+    assert get_settings().openclaw_workspace_dir in sent
     await service.aclose()
 
 

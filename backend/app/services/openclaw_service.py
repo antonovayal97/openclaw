@@ -53,13 +53,13 @@ MAX_MEDIA_BYTES = 20 * 1024 * 1024
 # referencing it (workspace AGENTS.md alone proved insufficient: it is sent
 # every turn and was ignored). Every request therefore carries this directive.
 MEDIA_ATTACHMENT_DIRECTIVE = (
-    "[Системно (ClawSaaS): в этой интеграции нет канала доставки — файлы не "
-    "приходят автоматически и не через инструмент message. Пользователь "
-    "получит только то, на что есть ссылка в ТЕКСТЕ твоего ответа. "
-    "Сгенерировал файл (image_generate и т.п.) — добавь в свой ответ "
-    "отдельной строкой MEDIA:file://<абсолютный путь> (путь — из результата "
-    "инструмента, details.outputs). Без этой строки файл не дойдёт; дослать "
-    "позже нельзя.]"
+    "[Системно (ClawSaaS): строки MEDIA: и одиночные ссылки на файлы в этой "
+    "интеграции не доходят до пользователя — их потребляет платформа. Файл "
+    "дойдёт только по имени в ТЕКСТЕ твоего ответа: сгенерировал файл "
+    "(image_generate и т.п.) — допиши в конце ответа строку вида "
+    "«Файл: имя_файла.jpg», где имя точно из результата инструмента "
+    "(details.outputs); файл лежит в workspace {workspace}. Строки MEDIA: не "
+    "используй. Дослать файл позже нельзя.]"
 )
 
 
@@ -204,7 +204,12 @@ class OpenClawService:
 
         # The directive is appended to what the AGENT sees; the user's own
         # text is stored unchanged in memory (the handler saves it separately).
-        agent_text = f"{text}\n\n{MEDIA_ATTACHMENT_DIRECTIVE}"
+        # The workspace path is interpolated from settings so the model never
+        # has to guess an absolute path for the MEDIA: line.
+        agent_text = (
+            f"{text}\n\n"
+            f"{MEDIA_ATTACHMENT_DIRECTIVE.format(workspace=self._settings.openclaw_workspace_dir)}"
+        )
 
         if images:
             content: object = [{"type": "text", "text": agent_text}]
