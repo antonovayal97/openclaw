@@ -39,6 +39,22 @@ check "backend /api/health (full)" curl -fsS --max-time 10 http://127.0.0.1:8000
 # OpenClaw service (as app user)
 check "openclaw gateway status" sudo -u clawsaas bash -lc 'export PATH="$HOME/.npm-global/bin:$PATH"; openclaw gateway status'
 
+# Image generation stack (advisory): without the workspace instructions and
+# the mediaModels config, generated images cannot reach users. Fix with
+# scripts/fix-image-gen.sh.
+WS_DIR="$(grep -m1 '^OPENCLAW_WORKSPACE_DIR=' .env 2>/dev/null | cut -d= -f2)"
+[[ -n "$WS_DIR" ]] || WS_DIR="/home/clawsaas/.openclaw/workspace"
+if grep -q image_generate "$WS_DIR/AGENTS.md" 2>/dev/null; then
+  printf '  [OK]   workspace AGENTS.md (image instructions)\n'
+else
+  printf '  [WARN] workspace AGENTS.md lacks image_generate instructions — run scripts/fix-image-gen.sh\n'
+fi
+if sudo -u clawsaas bash -lc 'grep -q mediaModels "$HOME/.openclaw/openclaw.json"' 2>/dev/null; then
+  printf '  [OK]   openclaw.json mediaModels.image\n'
+else
+  printf '  [WARN] openclaw.json lacks mediaModels.image — run scripts/fix-image-gen.sh\n'
+fi
+
 # HTTPS (only meaningful once a certificate exists)
 if [[ -f /etc/letsencrypt/live/*/fullchain.pem ]] 2>/dev/null || compgen -G '/etc/letsencrypt/live/*/fullchain.pem' >/dev/null; then
   DOMAIN="$(grep -m1 '^DOMAIN=' .env 2>/dev/null | cut -d= -f2)"

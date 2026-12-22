@@ -319,7 +319,7 @@ clawsaas/
 │   └── tests/                  # pytest: 46 тестов
 ├── admin/                      # SPA админ-панели
 ├── nginx/                      # nginx.conf + conf.d шаблон сайта
-├── scripts/                    # backup.sh, restore.sh, healthcheck.sh
+├── scripts/                    # backup.sh, restore.sh, healthcheck.sh, fix-image-gen.sh
 └── docs/ARCHITECTURE.md        # архитектура и верифицированный контракт
 ```
 
@@ -348,7 +348,7 @@ clawsaas/
 |---|---|
 | Бот не отвечает | `sudo ./manage.sh logs bot`; проверьте `TELEGRAM_BOT_TOKEN` |
 | Сгенерированная картинка/файл не пришёл | `sudo ./manage.sh logs bot`: ищите `Skipping agent file reference` или `workspace ... is not present`; проверьте, что workspace OpenClaw смонтирован в контейнер бота (`OPENCLAW_WORKSPACE_DIR` в `.env` + volume в `docker-compose.yml`), что агент сохранил файл туда и дал на него ссылку в ответе (`MEDIA:file://...`), и что `AGENTS.md` лежит в workspace агента — установщик копирует его из `openclaw/`, без него агент не знает контракт доставки |
-| Агент пишет «Готово — картинка …», а вложения нет | Скорее всего, генерация не удалась — агент описал картинку, которой не создавал (бот пришлёт предупреждение «⚠️ …», если ответ заявляет медиа без вложений). Проверьте, что в `openclaw.json` есть `agents.defaults.mediaModels.image` (OpenRouter, тот же ключ; установщик выставляет его при новой установке), и что `sudo -u clawsaas openclaw infer image providers` показывает openrouter в configured |
+| Агент пишет «Готово — картинка …», а вложения нет | Быстрый фикс: `sudo ./scripts/fix-image-gen.sh` — сеет новый `AGENTS.md` в workspace агента, добавляет `mediaModels.image` в `openclaw.json` (с бэкапами) и перезапускает gateway. Требует свежий код на сервере (скрипт сам проверяет и скажет). Проверка: `sudo -u clawsaas bash -lc 'export PATH="$HOME/.npm-global/bin:$PATH"; openclaw infer image providers'` — openrouter должен быть configured; healthcheck (`./manage.sh status`) предупреждает, если что-то из этого отсутствует |
 | `openclaw gateway` не поднят | `sudo -u clawsaas openclaw gateway status`; `openclaw doctor` |
 | 503 `agent_database_starting` | Нормально сразу после старта Gateway; ретраит автоматически |
 | `/api/health` degraded | `sudo ./manage.sh status`; смотрите checks |
