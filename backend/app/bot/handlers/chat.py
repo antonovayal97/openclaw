@@ -331,9 +331,14 @@ GENERATION_CLAIM_RE = re.compile(
 # of an image it never attached almost certainly describes generated media
 # that never reached the chat.
 IMAGE_RESOLUTION_RE = re.compile(r"\b\d{3,4}\s*[×xхХ]\s*\d{3,4}\b")
-# The user's own request asked for media — only in that context is a bare
-# resolution in the reply suspicious (keeps ordinary resolution talk, e.g.
-# "Full HD — 1920×1080", from triggering the warning).
+# A reply opening with a completion marker ("Готово — ...", "Done!") states
+# that generation finished; combined with a resolution below it identifies
+# the generation-report shape even for bare-subject requests.
+GENERATION_DONE_RE = re.compile(r"^\s*(?:Готово|Done)\b", re.IGNORECASE)
+# The user's own request asked for media — with the completion marker above,
+# these are the two contexts in which a bare resolution is suspicious (keeps
+# ordinary resolution talk, e.g. "Full HD — 1920×1080", from triggering the
+# warning).
 MEDIA_REQUEST_RE = re.compile(
     r"(картинк|изображен|фото|рисунок|рендер|нарисуй|сгенерируй|изобрази"
     r"|image|picture|photo|render|draw|generat)",
@@ -355,9 +360,15 @@ def _claims_media_without_attachment(
         return False
     if GENERATION_CLAIM_RE.search(reply_text):
         return True
+    if not IMAGE_RESOLUTION_RE.search(reply_text):
+        return False
+    # A stated resolution is only suspicious when the user asked for media
+    # or the reply opens with a completion marker: bare-subject requests
+    # ("закат над морем") contain no media words, but the "Готово ... WxH"
+    # report shape still identifies a generation report.
     return bool(
-        IMAGE_RESOLUTION_RE.search(reply_text)
-        and MEDIA_REQUEST_RE.search(user_text)
+        MEDIA_REQUEST_RE.search(user_text)
+        or GENERATION_DONE_RE.match(reply_text)
     )
 
 

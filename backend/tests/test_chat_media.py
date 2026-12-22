@@ -375,3 +375,22 @@ def test_reference_present_defers_to_regular_warning():
     assert not _claims_media_without_attachment(
         "Вот картинка: moon.jpg", "сгенерируй картинку", refs_total=1
     )
+
+
+def test_completion_marker_with_resolution_is_detected():
+    # Bare-subject request ("закат над морем") contains no media words; the
+    # "Готово ... WxH" report shape must still be caught.
+    assert _claims_media_without_attachment(
+        "Готово — закат над морем: солнце у горизонта, розовое небо. 1376×768.",
+        "закат над морем",
+        refs_total=0,
+    )
+
+
+def test_resolution_answer_without_marker_is_not_detected():
+    # An ordinary factual answer about resolutions must stay silent.
+    assert not _claims_media_without_attachment(
+        "4K — это примерно 3840×2160 пикселей.",
+        "какое разрешение у 4K?",
+        refs_total=0,
+    )
