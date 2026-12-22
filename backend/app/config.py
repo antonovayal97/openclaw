@@ -45,6 +45,17 @@ class Settings(BaseSettings):
     # the agent puts in its replies can be resolved and delivered to users.
     openclaw_workspace_dir: str = "/home/clawsaas/.openclaw/workspace"
 
+    # --- Speech-to-text (voice messages) ---
+    # Any OpenAI-compatible /audio/transcriptions endpoint (OpenRouter,
+    # OpenAI, Groq, self-hosted whisper). Empty STT_API_KEY disables voice
+    # support: the bot reports voice messages as unsupported.
+    stt_api_key: str = ""
+    stt_api_url: str = "https://openrouter.ai/api/v1/audio/transcriptions"
+    stt_model: str = "openai/whisper-large-v3"
+    # ISO-639-1 hint ("ru", "en"); empty = auto-detect.
+    stt_language: str = ""
+    stt_timeout_seconds: float = 60.0
+
     # --- Application security ---
     secret_key: str = ""
     admin_username: str = "admin"

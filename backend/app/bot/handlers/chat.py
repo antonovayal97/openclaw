@@ -1,8 +1,8 @@
 """Chat with the personal AI assistant: text, images, documents, voice.
 
 Gating order: blocked check -> subscription -> monthly/daily limits ->
-rate limit -> parallel lock -> typing indicator -> OpenClaw call ->
-usage recording -> memory save -> reply.
+rate limit -> parallel lock -> typing indicator -> STT (voice notes) ->
+OpenClaw call -> usage recording -> memory save -> reply.
 """
 
 from __future__ import annotations
@@ -10,10 +10,12 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import html
 import logging
 import mimetypes
 import re
 import time
+from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 
@@ -64,6 +66,14 @@ IMAGE_MIME_EXTENSIONS = {
 }
 
 
+@dataclass
+class VoiceAudio:
+    """Downloaded voice/video-note bytes, ready for transcription."""
+
+    data: bytes
+    mime_type: str
+
+
 async def _deliver_images(message: Message, images: list[str]) -> tuple[int, int]:
     """Send images the agent returned inline with its response.
 
@@ -111,15 +121,28 @@ MEDIA_DIRECTIVE_RE = re.compile(r"MEDIA:\s*(file://[^\s]+)")
 GATEWAY_MEDIA_MD_RE = re.compile(r"\[([^\]]*)\]\((/api/chat/media/[^)\s]+)\)")
 # Bare gateway media paths: /api/chat/media/outgoing/...
 GATEWAY_MEDIA_BARE_RE = re.compile(r"/api/chat/media/[^\s)]+")
+# Deliverable file extensions the agent may reference by bare name. Shared by
+# the bare-name and "Файл:" label patterns so the two stay in sync.
+_DELIVERABLE_EXT_RE = (
+    r"jpg|jpeg|png|gif|webp|bmp|mp3|ogg|wav|m4a"
+    r"|mp4|mov|webm|pdf|txt|md|csv|json|zip|docx|xlsx|pptx"
+)
 # Bare filenames with a deliverable extension mentioned in plain text
-# ("Файл: moon.jpg"). The agent does not always emit a file:// link; such
-# names are resolved against the workspace root like file:// references.
-# The lookbehind keeps matches inside URLs, paths and longer words out.
+# ("moon.jpg"). The agent does not always emit a file:// link; such names are
+# resolved against the workspace root like file:// references. The lookbehind
+# keeps matches inside URLs, paths and longer words out.
 BARE_FILE_RE = re.compile(
     r"(?<![\w/.-])"
-    r"((?:[\w.-]+/)*[\w.-]+\.(?:jpg|jpeg|png|gif|webp|bmp|mp3|ogg|wav|m4a"
-    r"|mp4|mov|webm|pdf|txt|md|csv|json|zip|docx|xlsx|pptx))"
+    r"((?:[\w.-]+/)*[\w.-]+\.(?:" + _DELIVERABLE_EXT_RE + r"))"
     r"\b",
+    re.IGNORECASE,
+)
+# "Файл: moon.jpg" / "File: moon.jpg" — the delivery label the system prompt
+# has the agent append so the bot can locate and send the generated file. The
+# file is delivered as a photo/document, so the label and name are removed
+# from the visible reply by _strip_file_references.
+FILE_LABEL_RE = re.compile(
+    r"(?:Файл|File)\s*:\s*(?:[\w.-]+/)*[\w.-]+\.(?:" + _DELIVERABLE_EXT_RE + r")\b",
     re.IGNORECASE,
 )
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
@@ -145,10 +168,18 @@ def _strip_file_references(text: str) -> str:
     """Remove file references from the reply text for display.
 
     The referenced files are delivered separately, so the raw ``file://``
-    links would only add noise (Telegram shows them as literal text).
+    links, ``MEDIA:`` directives, and the ``Файл: <name>`` delivery label the
+    agent appends would only add noise to the chat. The file itself is still
+    sent by ``_deliver_referenced_files``, which reads the original reply.
     """
     text = MARKDOWN_FILE_LINK_RE.sub(r"\1", text)
-    return MEDIA_DIRECTIVE_RE.sub("", text)
+    text = MEDIA_DIRECTIVE_RE.sub("", text)
+    text = FILE_LABEL_RE.sub("", text)
+    text = BARE_FILE_RE.sub("", text)
+    # Dropping a trailing "Файл: <name>" line can leave blank lines behind;
+    # collapse them so the reply ends cleanly.
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.rstrip()
 
 
 def _resolve_workspace_file(raw_ref: str, workspace: Path) -> Path | None:
@@ -377,6 +408,7 @@ async def _process(
     services: BotServices,
     text: str,
     images: list[str] | None = None,
+    voice: VoiceAudio | None = None,
 ) -> None:
     async with services.db_session_factory() as db:
         user = await get_user_by_telegram(db, message.from_user.id)
@@ -421,8 +453,30 @@ async def _process(
         typing_task = asyncio.create_task(
             _typing_loop(message.bot, message.chat.id, stop_event)
         )
-        started = time.monotonic()
         try:
+            # Voice notes are transcribed AFTER all gating checks, so users
+            # without access (or over their limits) never consume STT credits.
+            if voice is not None:
+                stt = await services.stt.transcribe(voice.data, voice.mime_type)
+                if not stt.ok:
+                    logger.warning(
+                        "STT failed for user %s: %s (%s)",
+                        message.from_user.id,
+                        stt.error_code,
+                        stt.error,
+                    )
+                    await message.answer(
+                        "⚠️ Не удалось распознать голосовое сообщение. "
+                        "Попробуйте ещё раз или отправьте текстом."
+                    )
+                    return
+                text = stt.text
+                for part in split_message(
+                    f"🎤 <b>Распознано:</b>\n\n{html.escape(text)}"
+                ):
+                    await message.answer(part)
+
+            started = time.monotonic()
             result = await services.openclaw.send_message(db, user, text, images)
         finally:
             stop_event.set()
@@ -552,9 +606,64 @@ async def handle_document(message: Message, services: BotServices) -> None:
     await _process(message, services, prompt)
 
 
+async def _handle_audio(
+    message: Message,
+    services: BotServices,
+    file_id: str,
+    file_size: int | None,
+    mime_type: str,
+    label: str,
+) -> None:
+    """Download a voice/video note and hand it to the gated chat pipeline.
+
+    Transcription itself happens inside _process, after the subscription,
+    limit and rate-limit checks.
+    """
+    if not services.stt.enabled:
+        await message.answer(
+            "🎤 Голосовые сообщения не поддерживаются выбранной моделью и интеграцией. "
+            "Отправьте, пожалуйста, текстом."
+        )
+        return
+
+    max_bytes = services.settings.max_upload_mb * 1024 * 1024
+    if file_size and file_size > max_bytes:
+        await message.answer(
+            f"🎤 {label} слишком большое (максимум {services.settings.max_upload_mb} МБ)."
+        )
+        return
+
+    tg_file = await message.bot.get_file(file_id)
+    buffer = BytesIO()
+    await message.bot.download_file(tg_file.file_path, buffer)
+
+    await _process(
+        message,
+        services,
+        "",
+        voice=VoiceAudio(data=buffer.getvalue(), mime_type=mime_type),
+    )
+
+
 @router.message(F.voice)
 async def handle_voice(message: Message, services: BotServices) -> None:
-    await message.answer(
-        "🎤 Голосовые сообщения не поддерживаются выбранной моделью и интеграцией. "
-        "Отправьте, пожалуйста, текстом."
+    await _handle_audio(
+        message,
+        services,
+        file_id=message.voice.file_id,
+        file_size=message.voice.file_size,
+        mime_type=message.voice.mime_type or "audio/ogg",
+        label="Голосовое сообщение",
+    )
+
+
+@router.message(F.video_note)
+async def handle_video_note(message: Message, services: BotServices) -> None:
+    await _handle_audio(
+        message,
+        services,
+        file_id=message.video_note.file_id,
+        file_size=message.video_note.file_size,
+        mime_type="video/webm",
+        label="Видеосообщение",
     )

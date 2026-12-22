@@ -70,7 +70,7 @@ async def cmd_help(message: Message, services: BotServices) -> None:
         "/settings — настройки AI\n"
         "/support — поддержка\n\n"
         "Просто отправьте сообщение, чтобы пообщаться с AI. "
-        "Поддерживаются текст и изображения.",
+        "Поддерживаются текст, изображения и голосовые сообщения.",
         reply_markup=MAIN_MENU,
     )
 
@@ -116,5 +116,5 @@ async def menu_support(message: Message, services: BotServices) -> None:
 async def menu_ai(message: Message, services: BotServices) -> None:
     await message.answer(
         "🤖 Просто отправьте сообщение — и ваш персональный AI-ассистент ответит.\n"
-        "Можно отправлять текст и изображения."
+        "Можно отправлять текст, изображения и голосовые сообщения."
     )

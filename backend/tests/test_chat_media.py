@@ -13,6 +13,7 @@ from app.bot.handlers.chat import (
     _deliver_referenced_files,
     _extract_file_references,
     _resolve_workspace_file,
+    _strip_file_references,
 )
 
 
@@ -63,6 +64,45 @@ def test_extract_ignores_urls_and_paths():
     assert _extract_file_references("поддерживаются .pdf файлы") == []
     # A standalone token with an extension is a reference, even if odd.
     assert _extract_file_references("catmoon.jpg") == ["catmoon.jpg"]
+
+
+# --- display stripping -----------------------------------------------------
+# The system prompt has the agent append "Файл: <name>" so the bot can locate
+# and send the generated file. The file is delivered as a photo/document, so
+# the label and name must not appear in the visible reply.
+
+
+def test_strip_removes_file_label_and_trailing_blank_line():
+    text = (
+        "Готово — квадратное изображение солнца: яркое солнце в небе. "
+        "1024×1024.\n\nФайл: sun.jpg"
+    )
+    assert _strip_file_references(text) == (
+        "Готово — квадратное изображение солнца: яркое солнце в небе. 1024×1024."
+    )
+
+
+def test_strip_removes_bare_filename():
+    assert _strip_file_references("Сохранено moon.jpg") == "Сохранено"
+
+
+def test_strip_keeps_description_around_label():
+    assert _strip_file_references("Вот солнце. Файл: sun.jpg") == "Вот солнце."
+
+
+def test_strip_file_link_replaced_by_name():
+    text = "[отчёт](file:///home/u/.openclaw/workspace/report.pdf)"
+    assert _strip_file_references(text) == "отчёт"
+
+
+def test_strip_media_directive_removed():
+    text = "Готово MEDIA:file:///home/u/.openclaw/workspace/photo.png"
+    assert _strip_file_references(text) == "Готово"
+
+
+def test_strip_leaves_resolution_text_untouched():
+    text = "Полное разрешение — 1024×1024 пикселей."
+    assert _strip_file_references(text) == text
 
 
 # --- workspace resolution -------------------------------------------------

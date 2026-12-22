@@ -174,6 +174,18 @@ if [[ -f "$ENV_FILE" ]]; then
       "$ENV_FILE"
     log "Secrets regenerated."
   fi
+
+  # Voice-message support (added after the first releases): append the STT
+  # config once, reusing the OpenRouter key collected in this run.
+  if ! grep -q '^STT_API_KEY=' "$ENV_FILE"; then
+    {
+      echo ""
+      echo "# Speech-to-text (voice messages) — appended by install.sh"
+      echo "STT_API_KEY=${OPENROUTER_API_KEY}"
+      echo "STT_MODEL=openai/whisper-large-v3"
+    } >> "$ENV_FILE"
+    log "STT_API_KEY appended to .env (voice messages enabled)."
+  fi
 else
   SECRET_KEY="$(gen_secret 32)"
   OPENCLAW_GATEWAY_TOKEN="$(gen_secret 32)"
@@ -199,6 +211,11 @@ OPENCLAW_GATEWAY_URL=http://127.0.0.1:18789
 OPENCLAW_GATEWAY_TOKEN=${OPENCLAW_GATEWAY_TOKEN}
 OPENCLAW_MODEL=openclaw/default
 OPENCLAW_TIMEOUT_SECONDS=300
+
+# Speech-to-text (voice messages). Reuses the OpenRouter key collected
+# above; set STT_API_KEY= (empty) to disable voice support.
+STT_API_KEY=${OPENROUTER_API_KEY}
+STT_MODEL=openai/whisper-large-v3
 
 SECRET_KEY=${SECRET_KEY}
 ADMIN_USERNAME=admin

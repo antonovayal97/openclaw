@@ -151,6 +151,10 @@ sudo ./manage.sh uninstall           # удаление (требует UNINSTAL
 | `SECRET_KEY` | Подпись сессий админ-панели |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | Начальный админ (создаётся при первом старте) |
 | `PAYMENT_PROVIDER` | `stub` — заглушка; см. раздел [Платежи](#платежи) |
+| `STT_API_KEY` | Ключ STT-провайдера (OpenRouter/OpenAI/Groq); пусто — голосовые отключены |
+| `STT_API_URL` | Эндпоинт транскрипции (по умолчанию OpenRouter `/api/v1/audio/transcriptions`) |
+| `STT_MODEL` | Модель распознавания (по умолчанию `openai/whisper-large-v3`) |
+| `STT_LANGUAGE` | Подсказка языка (ISO-639-1); пусто — автоопределение |
 | `BOT_RATE_LIMIT_PER_MINUTE` | Rate limit чата на пользователя |
 | `MAX_UPLOAD_MB` | Лимит размера загрузок |
 | `DOMAIN` / `ADMIN_EMAIL` | Домен и email для nginx/certbot |
@@ -208,9 +212,12 @@ Secure), CSRF double-submit, rate limit логина.
 `/support` `/cancel`. Главное меню: 🤖 Ассистент / 💳 Подписка / 📊
 Использование / ⚙️ Настройки / 🆘 Поддержка.
 
-Поддерживается: текст, изображения, текстовые документы (TXT/MD/CSV/JSON).
+Поддерживается: текст, изображения, текстовые документы (TXT/MD/CSV/JSON),
+голосовые и видеосообщения (распознавание речи через STT — текст расшифровки
+показывается пользователю перед ответом AI).
 Конвейер защиты: блокировка → подписка → месячный/дневной лимиты → rate limit →
-lock параллельных запросов → typing indicator → OpenClaw → учёт → память.
+lock параллельных запросов → typing indicator → STT (для голоса) → OpenClaw →
+учёт → память.
 
 Персональная память: история диалогов, язык, личные инструкции, очистка
 истории, удаление аккаунта (GDPR).
@@ -309,14 +316,14 @@ clawsaas/
 │   │   ├── dependencies.py
 │   │   ├── api/routes/         # health, admin
 │   │   ├── bot/                # aiogram 3: main, context, common, handlers/
-│   │   ├── services/           # openclaw, usage, memory, subscription, payment
+│   │   ├── services/           # openclaw, stt, usage, memory, subscription, payment
 │   │   ├── models/             # user, subscription, usage, payment, message, system_setting
 │   │   ├── schemas/
 │   │   ├── middleware/         # ServicesMiddleware
 │   │   ├── security/           # password (argon2), tokens, csrf
 │   │   └── utils/
 │   ├── migrations/             # alembic: 0001..0003
-│   └── tests/                  # pytest: 46 тестов
+│   └── tests/                  # pytest: 94 теста
 ├── admin/                      # SPA админ-панели
 ├── nginx/                      # nginx.conf + conf.d шаблон сайта
 ├── scripts/                    # backup.sh, restore.sh, healthcheck.sh, fix-image-gen.sh
@@ -328,9 +335,12 @@ clawsaas/
 1. **Платёжный провайдер — заглушка.** Webhook-роут и stub-страница оплаты
    реализованы, но для реальной коммерческой активации требуется настоящий
    провайдер (Stripe и др.) — см. [Платежи](#платежи).
-2. **Бинарные документы (PDF/DOCX) и голос** не передаются в OpenAI-совместимый
+2. **Бинарные документы (PDF/DOCX)** не передаются в OpenAI-совместимый
    API Gateway — бот сообщает об этом честно; текстовые документы
-   обрабатываются (извлечение текста).
+   обрабатываются (извлечение текста). Голосовые сообщения распознаются
+   через STT-провайдер (`STT_API_KEY`; установщик переиспользует ключ
+   OpenRouter) — на существующих деплоях блок `STT_*` в `.env` добавляет
+   повторный запуск `install.sh`.
 3. **Токены best-effort:** нестриминговый ответ OpenClaw не содержит `usage`;
    биллинг ведётся по серверным счётчикам запросов.
 4. **Изображения:** входящие изображения требуют `images.allowUrl: true` в `openclaw.json`
@@ -363,5 +373,5 @@ clawsaas/
 
 **Готовность:** установка на чистый VPS → бот отвечает → регистрация →
 изолированная AI-сессия → OpenClaw обрабатывает сообщения → лимиты →
-админ-панель → backup/restore → 46 тестов проходят. Активация подписок после
+админ-панель → backup/restore → 94 теста проходят. Активация подписок после
 подключения реального платёжного провайдера (раздел [Платежи](#платежи)).

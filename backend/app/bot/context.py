@@ -13,6 +13,7 @@ from app.database import async_session_factory
 from app.services.memory_service import MemoryService
 from app.services.openclaw_service import OpenClawService
 from app.services.payment_provider import get_payment_provider
+from app.services.stt_service import SttService
 from app.services.subscription_service import SubscriptionService
 from app.services.usage_service import UsageService
 
@@ -25,6 +26,7 @@ class BotServices:
     bot: Bot
     db_session_factory: async_sessionmaker[AsyncSession]
     openclaw: OpenClawService
+    stt: SttService
     usage: UsageService
     memory: MemoryService
     subscriptions: SubscriptionService
@@ -54,6 +56,7 @@ async def build_services(settings: Settings | None = None) -> BotServices:
         bot=None,  # set by main() after Bot construction
         db_session_factory=async_session_factory,
         openclaw=OpenClawService(settings),
+        stt=SttService(settings),
         usage=UsageService(settings, redis=redis),
         memory=MemoryService(),
         subscriptions=SubscriptionService(settings, provider),

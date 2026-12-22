@@ -57,6 +57,7 @@ async def main() -> None:
         await dp.start_polling(bot)
     finally:
         await services.openclaw.aclose()
+        await services.stt.aclose()
         await bot.session.close()
 
 
