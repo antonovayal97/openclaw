@@ -107,8 +107,9 @@ sudo ./install.sh
 Далее автоматически: проверка ОС/root/ресурсов → пакеты → Docker → системный
 пользователь `clawsaas` → генерация всех секретов в `.env` (mode 600) →
 установка Node.js (NodeSource) и OpenClaw через npm → `openclaw.json` (gateway token,
-OpenRouter-ключ, chat-completions API) → workspace-файлы агента (`openclaw/AGENTS.md`
-→ `~/.openclaw/workspace/` — контракт доставки файлов) → PostgreSQL/Redis → миграции → backend/bot →
+OpenRouter-ключ, chat-completions API, генерация изображений `mediaModels.image`) →
+workspace-файлы агента (`openclaw/AGENTS.md` → `~/.openclaw/workspace/` — контракт
+доставки файлов) → PostgreSQL/Redis → миграции → backend/bot →
 nginx + HTTPS (Let's Encrypt) → ежедневный cron-бэкап → healthcheck.
 
 **Идемпотентность:** повторный запуск не уничтожает данные и не перезаписывает
@@ -332,8 +333,14 @@ clawsaas/
    обрабатываются (извлечение текста).
 3. **Токены best-effort:** нестриминговый ответ OpenClaw не содержит `usage`;
    биллинг ведётся по серверным счётчикам запросов.
-4. **Изображения:** требуют `images.allowUrl: true` в `openclaw.json`
+4. **Изображения:** входящие изображения требуют `images.allowUrl: true` в `openclaw.json`
    (установщик выставляет); при отклонении data-URL бот сообщит об ошибке.
+   Генерация изображений идёт через встроенный инструмент агента `image_generate`
+   по OpenRouter (тот же ключ): настраивается `agents.defaults.mediaModels.image`
+   (установщик выставляет его при новой установке; на существующих деплоях блок
+   нужно добавить вручную — установщик предупредит, если его нет). Каждая
+   генерация — платный запрос к OpenRouter; доступность провайдера проверяется
+   `sudo -u clawsaas openclaw infer image providers`.
 
 ## Устранение неполадок
 
@@ -341,7 +348,7 @@ clawsaas/
 |---|---|
 | Бот не отвечает | `sudo ./manage.sh logs bot`; проверьте `TELEGRAM_BOT_TOKEN` |
 | Сгенерированная картинка/файл не пришёл | `sudo ./manage.sh logs bot`: ищите `Skipping agent file reference` или `workspace ... is not present`; проверьте, что workspace OpenClaw смонтирован в контейнер бота (`OPENCLAW_WORKSPACE_DIR` в `.env` + volume в `docker-compose.yml`), что агент сохранил файл туда и дал на него ссылку в ответе (`MEDIA:file://...`), и что `AGENTS.md` лежит в workspace агента — установщик копирует его из `openclaw/`, без него агент не знает контракт доставки |
-| Агент пишет «Готово — картинка …», а вложения нет | Скорее всего, генерация не удалась: по умолчанию настроена только текстовая модель OpenRouter, инструмента генерации изображений нет — агент описывает картинку, не создавая её. Бот пришлёт предупреждение «⚠️ …», если ответ заявляет медиа без вложений. Чтобы картинки реально генерировались, подключите агенту инструмент/скилл генерации (нужен отдельный API-ключ) |
+| Агент пишет «Готово — картинка …», а вложения нет | Скорее всего, генерация не удалась — агент описал картинку, которой не создавал (бот пришлёт предупреждение «⚠️ …», если ответ заявляет медиа без вложений). Проверьте, что в `openclaw.json` есть `agents.defaults.mediaModels.image` (OpenRouter, тот же ключ; установщик выставляет его при новой установке), и что `sudo -u clawsaas openclaw infer image providers` показывает openrouter в configured |
 | `openclaw gateway` не поднят | `sudo -u clawsaas openclaw gateway status`; `openclaw doctor` |
 | 503 `agent_database_starting` | Нормально сразу после старта Gateway; ретраит автоматически |
 | `/api/health` degraded | `sudo ./manage.sh status`; смотрите checks |

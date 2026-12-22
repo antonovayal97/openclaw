@@ -35,9 +35,10 @@ class Settings(BaseSettings):
     openclaw_gateway_url: str = "http://127.0.0.1:18789"
     openclaw_gateway_token: str = ""
     openclaw_model: str = "openclaw/default"
-    # Generous headroom: the agent now waits for image generation inside the
-    # same chat-completions call, which can take a while on slow providers.
-    openclaw_timeout_seconds: float = 180.0
+    # Generous headroom: the agent waits for image_generate (provider timeout
+    # up to 180 s) inside the same chat-completions call, so the HTTP timeout
+    # must stay clearly above the generation timeout.
+    openclaw_timeout_seconds: float = 300.0
     openclaw_max_retries_503: int = 2
     # Workspace where the OpenClaw agent saves generated media. Mounted
     # read-only into the bot container at the SAME path, so ``file://`` links

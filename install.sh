@@ -198,7 +198,7 @@ TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
 OPENCLAW_GATEWAY_URL=http://127.0.0.1:18789
 OPENCLAW_GATEWAY_TOKEN=${OPENCLAW_GATEWAY_TOKEN}
 OPENCLAW_MODEL=openclaw/default
-OPENCLAW_TIMEOUT_SECONDS=180
+OPENCLAW_TIMEOUT_SECONDS=300
 
 SECRET_KEY=${SECRET_KEY}
 ADMIN_USERNAME=admin
@@ -291,6 +291,8 @@ if [[ ! -f "$OPENCLAW_CONFIG" ]]; then
   #  - env.vars.OPENROUTER_API_KEY  (providers/openrouter/setup)
   #  - gateway.auth.mode/token  (gateway/openai-http-api)
   #  - gateway.http.endpoints.chatCompletions.enabled
+  #  - agents.defaults.mediaModels.image  (tools/image-generation: without it
+  #    the agent never sees the built-in image_generate tool)
   # The .openclaw directory is normally created by onboarding, which we
   # skip — create it explicitly before writing the config.
   sudo -u "$APP_USER" bash -lc "mkdir -p '$OPENCLAW_HOME/.openclaw' && umask 077 && cat > '$OPENCLAW_CONFIG' <<JSON
@@ -311,10 +313,38 @@ if [[ ! -f "$OPENCLAW_CONFIG" ]]; then
       }
     }
   },
-  \"agents\": { \"defaults\": { \"model\": { \"primary\": \"openrouter/openai/gpt-5.6\" } } }
+  \"agents\": {
+    \"defaults\": {
+      \"model\": { \"primary\": \"openrouter/openai/gpt-5.6\" },
+      \"mediaModels\": {
+        \"image\": {
+          \"primary\": \"openrouter/google/gemini-3.1-flash-image-preview\",
+          \"timeoutMs\": 180000,
+          \"fallbacks\": [
+            \"openrouter/google/gemini-3.1-flash-image\",
+            \"openrouter/openai/gpt-5.4-image-2\"
+          ]
+        }
+      }
+    }
+  }
 }
 JSON"
   chmod 600 "$OPENCLAW_CONFIG" 2>/dev/null || true
+fi
+
+# An existing openclaw.json is kept as-is, so an older deployment would never
+# receive the image-generation config. Warn with the exact block to add.
+if [[ -f "$OPENCLAW_CONFIG" ]] && ! grep -q "mediaModels" "$OPENCLAW_CONFIG"; then
+  warn "openclaw.json has no agents.defaults.mediaModels.image — the agent will"
+  warn "not see the image_generate tool and cannot create images. Add to it (JSON5):"
+  cat <<'JSON'
+  "agents": { "defaults": { "mediaModels": { "image": {
+    "primary": "openrouter/google/gemini-3.1-flash-image-preview",
+    "timeoutMs": 180000,
+    "fallbacks": ["openrouter/google/gemini-3.1-flash-image", "openrouter/openai/gpt-5.4-image-2"]
+  } } } }
+JSON
 fi
 
 # Agent workspace seed files (openclaw/AGENTS.md — the delivery contract:
