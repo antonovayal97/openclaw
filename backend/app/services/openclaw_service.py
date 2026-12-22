@@ -47,14 +47,19 @@ MAX_MEDIA_BYTES = 20 * 1024 * 1024
 
 # The SaaS bot delivers only what the agent's reply references (MEDIA:file://
 # lines, file links, gateway media); generated files are invisible to the
-# user unless the reply references them. This directive rides along with every
-# request so the instruction reaches the model even when the agent's workspace
-# AGENTS.md is stale, unread, or ignored by the model.
+# user unless the reply references them. OpenClaw's chat-mode image tool
+# assumes automatic platform delivery via a channel — which the HTTP surface
+# ClawSaaS uses does not have — so the model describes the image instead of
+# referencing it (workspace AGENTS.md alone proved insufficient: it is sent
+# every turn and was ignored). Every request therefore carries this directive.
 MEDIA_ATTACHMENT_DIRECTIVE = (
-    "[Системно (ClawSaaS): если ты сгенерировал файл, приложи его к ЭТОМУ "
-    "ответу строкой вида MEDIA:file://<абсолютный путь> — путь берётся из "
-    "результата инструмента генерации (details.outputs). Дослать файл позже "
-    "невозможно.]"
+    "[Системно (ClawSaaS): в этой интеграции нет канала доставки — файлы не "
+    "приходят автоматически и не через инструмент message. Пользователь "
+    "получит только то, на что есть ссылка в ТЕКСТЕ твоего ответа. "
+    "Сгенерировал файл (image_generate и т.п.) — добавь в свой ответ "
+    "отдельной строкой MEDIA:file://<абсолютный путь> (путь — из результата "
+    "инструмента, details.outputs). Без этой строки файл не дойдёт; дослать "
+    "позже нельзя.]"
 )
 
 
