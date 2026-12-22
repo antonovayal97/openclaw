@@ -47,6 +47,28 @@ async def test_send_message_uses_server_session_key(db, user):
     await service.aclose()
 
 
+async def test_send_message_appends_media_directive(db, user):
+    # The SaaS bot delivers only what the reply references, so every request
+    # carries the attachment directive — insurance for agents that do not
+    # follow the workspace AGENTS.md contract.
+    captured = {}
+
+    def handler(request):
+        captured["body"] = json.loads(request.content)
+        return _ok_response()
+
+    service = await make_mock_service(handler)
+    await service.create_user_session(db, user)
+
+    result = await service.send_message(db, user, "сгенерируй картинку")
+
+    assert result.ok
+    sent = captured["body"]["messages"][0]["content"]
+    assert "сгенерируй картинку" in sent
+    assert "MEDIA:file://" in sent
+    await service.aclose()
+
+
 async def test_sessions_are_isolated_between_users(db):
     from app.models import User
 

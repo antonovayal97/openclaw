@@ -45,6 +45,18 @@ RESERVED_SESSION_PREFIXES = ("subagent:", "cron:", "acp:")
 # Upper bound for media fetched from the Gateway (generated images etc.).
 MAX_MEDIA_BYTES = 20 * 1024 * 1024
 
+# The SaaS bot delivers only what the agent's reply references (MEDIA:file://
+# lines, file links, gateway media); generated files are invisible to the
+# user unless the reply references them. This directive rides along with every
+# request so the instruction reaches the model even when the agent's workspace
+# AGENTS.md is stale, unread, or ignored by the model.
+MEDIA_ATTACHMENT_DIRECTIVE = (
+    "[Системно (ClawSaaS): если ты сгенерировал файл, приложи его к ЭТОМУ "
+    "ответу строкой вида MEDIA:file://<абсолютный путь> — путь берётся из "
+    "результата инструмента генерации (details.outputs). Дослать файл позже "
+    "невозможно.]"
+)
+
 
 @dataclass
 class OpenClawResult:
@@ -185,14 +197,18 @@ class OpenClawService:
         """
         session_key = user.ai_session_key or await self.create_user_session(db, user)
 
+        # The directive is appended to what the AGENT sees; the user's own
+        # text is stored unchanged in memory (the handler saves it separately).
+        agent_text = f"{text}\n\n{MEDIA_ATTACHMENT_DIRECTIVE}"
+
         if images:
-            content: object = [{"type": "text", "text": text}]
+            content: object = [{"type": "text", "text": agent_text}]
             for data_url in images:
                 content.append(
                     {"type": "image_url", "image_url": {"url": data_url}}
                 )
         else:
-            content = text
+            content = agent_text
 
         payload: dict = {
             "model": self._settings.openclaw_model,
