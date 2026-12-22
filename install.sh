@@ -317,6 +317,33 @@ JSON"
   chmod 600 "$OPENCLAW_CONFIG" 2>/dev/null || true
 fi
 
+# Agent workspace seed files (openclaw/AGENTS.md — the delivery contract:
+# attach generated media to the reply via MEDIA:file://..., never promise
+# later delivery). install.sh skips onboarding, so OpenClaw never creates
+# the workspace itself and the agent never sees these instructions — it then
+# does not know how to attach generated files and may describe images it
+# never delivers. Seed the workspace here, idempotently: identical files are
+# left alone, changed ones are backed up first.
+OPENCLAW_WORKSPACE="$OPENCLAW_HOME/.openclaw/workspace"
+if [[ -d "$PROJECT_DIR/openclaw" ]]; then
+  mkdir -p "$OPENCLAW_WORKSPACE"
+  chown "$APP_USER:$APP_USER" "$OPENCLAW_HOME/.openclaw" "$OPENCLAW_WORKSPACE" 2>/dev/null || true
+  for seed_file in "$PROJECT_DIR"/openclaw/*; do
+    [[ -f "$seed_file" ]] || continue
+    seed_name="$(basename "$seed_file")"
+    seed_target="$OPENCLAW_WORKSPACE/$seed_name"
+    if [[ -f "$seed_target" ]] && cmp -s "$seed_file" "$seed_target"; then
+      continue
+    fi
+    if [[ -f "$seed_target" ]]; then
+      cp "$seed_target" "$seed_target.bak.$(date +%s)"
+      warn "Workspace $seed_name differs from the repo copy — backed up and replaced."
+    fi
+    install -o "$APP_USER" -g "$APP_USER" -m 644 "$seed_file" "$seed_target"
+    log "Seeded agent workspace file: $seed_name"
+  done
+fi
+
 # Gateway service (absolute binary path; non-interactive shells lack the
 # npm-global PATH entry).
 if ! sudo -u "$APP_USER" "$OPENCLAW_BIN" gateway status >/dev/null 2>&1; then

@@ -7,6 +7,7 @@ the user; the same file referenced twice must be sent only once.
 """
 
 from app.bot.handlers.chat import (
+    _claims_media_without_attachment,
     _deliver_gateway_media,
     _deliver_images,
     _deliver_referenced_files,
@@ -322,3 +323,55 @@ async def test_failed_send_does_not_block_gateway_fallback(tmp_path):
     assert gw_referenced == 1
     assert gw_delivered == 1
     assert len(fallback_message.photos) == 1
+
+
+# --- claimed-media-without-attachment detection -----------------------------
+#
+# The delivery warnings only cover references that failed to deliver. The
+# failure mode AGENTS.md calls a false promise — the reply claims an image
+# ("Готово — звёздное небо ... 1376×768") while referencing no file at all —
+# used to reach the user as plain text with no photo and no warning.
+
+
+def test_incident_reply_is_detected():
+    # The exact reported failure: image described, resolution stated, no
+    # file referenced, and the user asked for an image.
+    assert _claims_media_without_attachment(
+        "Готово — звёздное небо: плотное звёздное поле, дуга Млечного Пути "
+        "через весь кадр, тёмные горные силуэты внизу. 1376×768.",
+        "сгенерируй картинку звезд",
+        refs_total=0,
+    )
+
+
+def test_explicit_claim_is_detected():
+    assert _claims_media_without_attachment(
+        "Вот картинка, как ты просил.", "нарисуй что-нибудь", refs_total=0
+    )
+    assert _claims_media_without_attachment(
+        "Я сгенерировал изображение.", "сделай картинку", refs_total=0
+    )
+
+
+def test_bare_resolution_without_media_request_is_not_detected():
+    # Ordinary resolution talk must not trigger the warning.
+    assert not _claims_media_without_attachment(
+        "Full HD — это 1920×1080 пикселей.",
+        "какое разрешение у Full HD?",
+        refs_total=0,
+    )
+
+
+def test_honest_refusal_is_not_detected():
+    assert not _claims_media_without_attachment(
+        "К сожалению, у меня нет инструмента генерации изображений.",
+        "сгенерируй картинку",
+        refs_total=0,
+    )
+
+
+def test_reference_present_defers_to_regular_warning():
+    # refs > 0 is handled by the "referenced but undelivered" warning.
+    assert not _claims_media_without_attachment(
+        "Вот картинка: moon.jpg", "сгенерируй картинку", refs_total=1
+    )

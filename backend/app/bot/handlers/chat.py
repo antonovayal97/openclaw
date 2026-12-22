@@ -308,6 +308,59 @@ async def _deliver_gateway_media(
     return (len(paths), delivered)
 
 
+# --- "claimed media, nothing attached" detection ---------------------------
+#
+# The warning in _process covers the case where the agent referenced a file
+# that could not be delivered. It does not cover the failure mode AGENTS.md
+# calls a false promise: the reply claims an image was generated ("Готово —
+# звёздное небо ... 1376×768") but references no file at all, so there is
+# nothing to deliver and nothing to warn about — the user just sees text and
+# no photo. Detect the strong signals instead of failing silently.
+
+# Explicit claims that media was produced or is being presented.
+GENERATION_CLAIM_RE = re.compile(
+    r"(?:сгенерировал|сгенерировала|сгенерирую|сгенерируем"
+    r"|создал(?:а)?\s+(?:картинк|изображен|фото|рендер|рисунок)"
+    r"|вот\s+(?:картинк|изображен|фото|рендер|рисунок)"
+    r"|(?:картинк|изображен|фото|рендер|рисунок)\s+(?:готов|готова|готово|готовы)"
+    r"|here(?:'s| is)\s+(?:the\s+)?(?:image|photo|picture|render)"
+    r"|generated\s+(?:the\s+)?(?:image|photo|picture|render))",
+    re.IGNORECASE,
+)
+# A pixel resolution ("1376×768", "1024 x 1024"): a reply stating the size
+# of an image it never attached almost certainly describes generated media
+# that never reached the chat.
+IMAGE_RESOLUTION_RE = re.compile(r"\b\d{3,4}\s*[×xхХ]\s*\d{3,4}\b")
+# The user's own request asked for media — only in that context is a bare
+# resolution in the reply suspicious (keeps ordinary resolution talk, e.g.
+# "Full HD — 1920×1080", from triggering the warning).
+MEDIA_REQUEST_RE = re.compile(
+    r"(картинк|изображен|фото|рисунок|рендер|нарисуй|сгенерируй|изобрази"
+    r"|image|picture|photo|render|draw|generat)",
+    re.IGNORECASE,
+)
+
+
+def _claims_media_without_attachment(
+    reply_text: str, user_text: str, refs_total: int
+) -> bool:
+    """True when the reply claims generated media but attached nothing.
+
+    ``refs_total`` counts the file/gateway/inline references the reply
+    contained. Any reference is handled by the regular "referenced but
+    undelivered" warning; this detector only fires when the reply claimed
+    media while referencing none at all.
+    """
+    if refs_total > 0:
+        return False
+    if GENERATION_CLAIM_RE.search(reply_text):
+        return True
+    return bool(
+        IMAGE_RESOLUTION_RE.search(reply_text)
+        and MEDIA_REQUEST_RE.search(user_text)
+    )
+
+
 async def _process(
     message: Message,
     services: BotServices,
@@ -406,6 +459,18 @@ async def _process(
             ):
                 await message.answer(
                     "⚠️ Не удалось прикрепить файл. Если ошибка повторяется — "
+                    "обратитесь в /support."
+                )
+            elif _claims_media_without_attachment(
+                reply_text, text, file_refs + gateway_refs + inline_refs
+            ):
+                # The agent talks as if it produced media but attached no
+                # reference at all — the silent-failure case from AGENTS.md
+                # ("Готово — звёздное небо ... 1376×768" with no photo).
+                await message.answer(
+                    "⚠️ Агент ответил так, будто приложил картинку или файл, "
+                    "но вложения нет — вероятно, генерация не удалась. "
+                    "Дослать его позже нельзя: напишите запрос ещё раз или "
                     "обратитесь в /support."
                 )
         else:
