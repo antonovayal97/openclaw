@@ -14,9 +14,10 @@ import pytest
 from sqlalchemy import select
 
 from app.config import get_settings
-from app.models import Payment, Subscription
+from app.models import Payment, Plan, Subscription
 from app.services.payment_provider import StubPaymentProvider
 from app.services.subscription_service import SubscriptionService
+from tests.helpers import next_plan_code
 
 
 def _service():
@@ -77,6 +78,134 @@ async def test_pay_button_activates_subscription(client, db, user, plan):
     ).scalar_one_or_none()
     assert subscription is not None
     assert subscription.is_effectively_active
+
+
+@pytest.mark.asyncio
+async def test_pay_button_rejects_plan_tampering(client, db, user, plan):
+    """A cheap payment cannot be used to activate an expensive plan."""
+    expensive = Plan(
+        code=next_plan_code(),
+        name="EXPENSIVE",
+        price_cents=9900,
+        currency="EUR",
+        requests_per_month=4000,
+        daily_request_limit=700,
+        is_active=True,
+    )
+    db.add(expensive)
+    await db.commit()
+    await db.refresh(expensive)
+
+    subs = _service()
+    result = await subs.start_checkout(db, user, plan)
+    assert result.ok
+
+    response = await client.post(
+        f"/pay/stub/{result.payment_id}/pay",
+        data={"plan_code": expensive.code},
+        follow_redirects=False,
+    )
+    assert response.status_code == 400
+
+    subscription = (
+        await db.execute(select(Subscription).where(Subscription.user_id == user.id))
+    ).scalar_one_or_none()
+    assert subscription is None
+
+
+@pytest.mark.asyncio
+async def test_webhook_uses_payment_plan_not_event_plan(client, db, user, plan):
+    """A signed webhook with a different plan_code cannot upgrade the plan."""
+    expensive = Plan(
+        code=next_plan_code(),
+        name="EXPENSIVE",
+        price_cents=9900,
+        currency="EUR",
+        requests_per_month=4000,
+        daily_request_limit=700,
+        is_active=True,
+    )
+    db.add(expensive)
+    await db.commit()
+    await db.refresh(expensive)
+
+    settings = get_settings()
+    subs = _service()
+    result = await subs.start_checkout(db, user, plan)
+    assert result.ok
+
+    event = {
+        "event_id": str(uuid.uuid4()),
+        "type": "payment.succeeded",
+        "data": {
+            "payment_id": result.payment_id,
+            "plan_code": expensive.code,
+            "external_ref": f"stub_{result.payment_id}",
+        },
+    }
+    body = json.dumps(event).encode()
+    signature = hmac.new(
+        settings.payment_stub_secret.encode(), body, hashlib.sha256
+    ).hexdigest()
+
+    response = await client.post(
+        "/api/webhooks/stub",
+        content=body,
+        headers={"Content-Type": "application/json", "X-Stub-Signature": signature},
+    )
+    assert response.status_code == 200
+
+    subscription = (
+        await db.execute(select(Subscription).where(Subscription.user_id == user.id))
+    ).scalar_one_or_none()
+    assert subscription is not None
+    assert subscription.plan_id == plan.id
+    assert subscription.plan_id != expensive.id
+
+
+@pytest.mark.asyncio
+async def test_duplicate_success_event_does_not_extend(client, db, user, plan):
+    """A second success event for the same payment is ignored."""
+    settings = get_settings()
+    subs = _service()
+    result = await subs.start_checkout(db, user, plan)
+    assert result.ok
+
+    def _event(event_id: str) -> dict:
+        return {
+            "event_id": event_id,
+            "type": "payment.succeeded",
+            "data": {
+                "payment_id": result.payment_id,
+                "plan_code": plan.code,
+                "external_ref": f"stub_{result.payment_id}",
+            },
+        }
+
+    async def _send(event: dict) -> None:
+        body = json.dumps(event).encode()
+        signature = hmac.new(
+            settings.payment_stub_secret.encode(), body, hashlib.sha256
+        ).hexdigest()
+        response = await client.post(
+            "/api/webhooks/stub",
+            content=body,
+            headers={
+                "Content-Type": "application/json",
+                "X-Stub-Signature": signature,
+            },
+        )
+        assert response.status_code == 200
+
+    await _send(_event(str(uuid.uuid4())))
+    first = (
+        await db.execute(select(Subscription).where(Subscription.user_id == user.id))
+    ).scalar_one()
+    first_expiry = first.expires_at
+
+    await _send(_event(str(uuid.uuid4())))
+    await db.refresh(first)
+    assert first.expires_at == first_expiry
 
 
 @pytest.mark.asyncio

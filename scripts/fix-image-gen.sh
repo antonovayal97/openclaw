@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 #
 # One-shot remediation for the "agent generates images but never attaches
-# them" gap (replies like "Готово — … 1376×768" with no photo):
-#   1. seeds the updated agent instructions (openclaw/AGENTS.md) into the
+# them" gap (replies like "Готово — … 1376×768" with no photo) and for
+# outdated workspace instructions (missing data-safety rules):
+#   1. seeds the updated agent instructions (openclaw/*) into the
 #      OpenClaw workspace — without them the agent does not know it must
-#      attach generated files via MEDIA:file://<path>
+#      attach generated files and must not run destructive commands
 #   2. adds agents.defaults.mediaModels.image to openclaw.json (backed up)
 #   3. restarts the OpenClaw gateway
 #   4. verifies both and reports
@@ -16,14 +17,16 @@
 set -euo pipefail
 
 INSTALL_DIR="${INSTALL_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-APP_USER="clawsaas"
+APP_USER="${APP_USER:-clawsaas}"
 
 [[ $EUID -eq 0 ]] || { echo "Run as root: sudo ./scripts/fix-image-gen.sh" >&2; exit 1; }
 
-OPENCLAW_HOME="$(sudo -u "$APP_USER" bash -lc 'echo $HOME')"
+OPENCLAW_HOME="$(getent passwd "$APP_USER" | cut -d: -f6)"
+[[ -n "$OPENCLAW_HOME" ]] || OPENCLAW_HOME="/home/$APP_USER"
 OPENCLAW_CONFIG="$OPENCLAW_HOME/.openclaw/openclaw.json"
 OPENCLAW_WORKSPACE="$OPENCLAW_HOME/.openclaw/workspace"
-REPO_AGENTS="$INSTALL_DIR/openclaw/AGENTS.md"
+REPO_OPENCLAW_DIR="$INSTALL_DIR/openclaw"
+REPO_AGENTS="$REPO_OPENCLAW_DIR/AGENTS.md"
 
 log()  { printf '\033[1;32m[fix-image-gen]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[fix-image-gen]\033[0m %s\n' "$*"; }
@@ -32,21 +35,30 @@ die()  { printf '\033[1;31m[fix-image-gen]\033[0m %s\n' "$*" >&2; exit 1; }
 [[ -f "$OPENCLAW_CONFIG" ]] || die "No openclaw.json at $OPENCLAW_CONFIG — is OpenClaw installed?"
 
 # 1. Agent instructions ------------------------------------------------------
+[[ -d "$REPO_OPENCLAW_DIR" ]] || die "No $REPO_OPENCLAW_DIR — sync the repo to this server first."
 [[ -f "$REPO_AGENTS" ]] || die "No $REPO_AGENTS — sync the repo to this server first."
 grep -q image_generate "$REPO_AGENTS" || die \
   "$REPO_AGENTS is outdated (no image_generate section). Sync the repo to this server first."
+grep -q "Безопасность данных" "$REPO_AGENTS" || die \
+  "$REPO_AGENTS is outdated (no data-safety section). Sync the repo to this server first."
 
 mkdir -p "$OPENCLAW_WORKSPACE"
 chown "$APP_USER:$APP_USER" "$OPENCLAW_HOME/.openclaw" "$OPENCLAW_WORKSPACE" 2>/dev/null || true
-if [[ -f "$OPENCLAW_WORKSPACE/AGENTS.md" ]] && cmp -s "$REPO_AGENTS" "$OPENCLAW_WORKSPACE/AGENTS.md"; then
-  log "Workspace AGENTS.md is already up to date."
-else
-  if [[ -f "$OPENCLAW_WORKSPACE/AGENTS.md" ]]; then
-    cp "$OPENCLAW_WORKSPACE/AGENTS.md" "$OPENCLAW_WORKSPACE/AGENTS.md.bak.$(date +%s)"
+for seed_file in "$REPO_OPENCLAW_DIR"/*; do
+  [[ -f "$seed_file" ]] || continue
+  seed_name="$(basename "$seed_file")"
+  seed_target="$OPENCLAW_WORKSPACE/$seed_name"
+  if [[ -f "$seed_target" ]] && cmp -s "$seed_file" "$seed_target"; then
+    log "Workspace $seed_name is already up to date."
+    continue
   fi
-  install -o "$APP_USER" -g "$APP_USER" -m 644 "$REPO_AGENTS" "$OPENCLAW_WORKSPACE/AGENTS.md"
-  log "Workspace AGENTS.md updated (previous version backed up)."
-fi
+  if [[ -f "$seed_target" ]]; then
+    cp "$seed_target" "$seed_target.bak.$(date +%s)"
+    warn "Workspace $seed_name differs from the repo copy — backed up and replaced."
+  fi
+  install -o "$APP_USER" -g "$APP_USER" -m 644 "$seed_file" "$seed_target"
+  log "Workspace $seed_name updated (previous version backed up)."
+done
 
 # 2. Image generation config -------------------------------------------------
 if grep -q mediaModels "$OPENCLAW_CONFIG"; then
@@ -106,6 +118,11 @@ if grep -q image_generate "$OPENCLAW_WORKSPACE/AGENTS.md"; then
   log "OK: workspace AGENTS.md has the image_generate instructions."
 else
   warn "Workspace AGENTS.md still lacks the image_generate instructions."
+fi
+if grep -q "Безопасность данных" "$OPENCLAW_WORKSPACE/AGENTS.md"; then
+  log "OK: workspace AGENTS.md has the data-safety rules."
+else
+  warn "Workspace AGENTS.md still lacks the data-safety rules."
 fi
 if grep -q mediaModels "$OPENCLAW_CONFIG"; then
   log "OK: openclaw.json has mediaModels.image."

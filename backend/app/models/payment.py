@@ -47,6 +47,9 @@ class Payment(Base):
     )
 
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    # Plan the payment was created for. Bound server-side at checkout; webhook
+    # handlers must use this instead of trusting plan_code from the payload.
+    plan_code: Mapped[str | None] = mapped_column(String(16))
     external_id: Mapped[str | None] = mapped_column(String(128), index=True)
 
     amount_cents: Mapped[int] = mapped_column(Integer, nullable=False)

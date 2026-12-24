@@ -66,6 +66,7 @@ class SubscriptionService:
         payment = Payment(
             user_id=user.id,
             provider=self._provider.name,
+            plan_code=plan.code,
             amount_cents=plan.price_cents,
             currency=plan.currency,
             status=PaymentStatus.PENDING.value,

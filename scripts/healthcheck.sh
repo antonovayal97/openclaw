@@ -49,6 +49,11 @@ if grep -q image_generate "$WS_DIR/AGENTS.md" 2>/dev/null; then
 else
   printf '  [WARN] workspace AGENTS.md lacks image_generate instructions — run scripts/fix-image-gen.sh\n'
 fi
+if grep -q "Безопасность данных" "$WS_DIR/AGENTS.md" 2>/dev/null; then
+  printf '  [OK]   workspace AGENTS.md (data-safety rules)\n'
+else
+  printf '  [WARN] workspace AGENTS.md lacks data-safety rules — run scripts/fix-image-gen.sh\n'
+fi
 if sudo -u clawsaas bash -lc 'grep -q mediaModels "$HOME/.openclaw/openclaw.json"' 2>/dev/null; then
   printf '  [OK]   openclaw.json mediaModels.image\n'
 else

@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.dependencies import get_db
-from app.models import Payment, PaymentStatus, User, WebhookEvent
+from app.models import Payment, PaymentStatus, Plan, User, WebhookEvent
 from app.services.payment_provider import get_payment_provider
 from app.services.subscription_service import SubscriptionService
 
@@ -106,6 +106,19 @@ async def _handle_payment_succeeded(
         logger.warning("Payment %s not found for webhook event", payment_id)
         return
 
+    # A payment is activated at most once. Ignore duplicate success events
+    # (new event_id, same payment) and never reactivate a refunded payment.
+    if payment.status in (
+        PaymentStatus.SUCCEEDED.value,
+        PaymentStatus.REFUNDED.value,
+    ):
+        logger.info(
+            "Payment %s already %s; ignoring success event",
+            payment_id,
+            payment.status,
+        )
+        return
+
     user = (
         await db.execute(select(User).where(User.id == payment.user_id))
     ).scalar_one_or_none()
@@ -113,8 +126,36 @@ async def _handle_payment_succeeded(
         logger.warning("User %s not found for payment %s", payment.user_id, payment_id)
         return
 
+    # The plan is bound to the payment at checkout. Never trust plan_code from
+    # the webhook payload over the server-side binding (a tampered or buggy
+    # event must not upgrade a cheap payment to an expensive plan).
+    effective_plan_code = payment.plan_code
+    if effective_plan_code is None:
+        # Legacy payments (created before plan_code was stored): bind by the
+        # paid amount/currency when it maps to exactly one plan.
+        matching = (
+            await db.execute(
+                select(Plan).where(
+                    Plan.price_cents == payment.amount_cents,
+                    Plan.currency == payment.currency,
+                )
+            )
+        ).scalars().all()
+        if len(matching) == 1:
+            effective_plan_code = matching[0].code
+        else:
+            effective_plan_code = plan_code
+    if payment.plan_code and plan_code and payment.plan_code != plan_code:
+        logger.warning(
+            "Webhook plan_code %r differs from payment %s plan_code %r; "
+            "using the payment binding",
+            plan_code,
+            payment_id,
+            payment.plan_code,
+        )
+
     subscription = await subs.activate_from_webhook(
-        db, user=user, plan_code=plan_code, external_ref=external_ref
+        db, user=user, plan_code=effective_plan_code, external_ref=external_ref
     )
 
     payment.status = PaymentStatus.SUCCEEDED.value

@@ -12,6 +12,7 @@ set -euo pipefail
 
 INSTALL_DIR="${INSTALL_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 BACKUP_DIR="$INSTALL_DIR/backups"
+APP_USER="${APP_USER:-clawsaas}"
 
 cd "$INSTALL_DIR"
 
@@ -79,6 +80,37 @@ if [[ ! -f .env && -f "$SELECTED/env.backup" ]]; then
   cp "$SELECTED/env.backup" .env
   chmod 600 .env
   log ".env restored"
+fi
+
+OPENCLAW_HOME="$(getent passwd "$APP_USER" | cut -d: -f6)"
+[[ -n "$OPENCLAW_HOME" ]] || OPENCLAW_HOME="/home/$APP_USER"
+OPENCLAW_CONFIG="$OPENCLAW_HOME/.openclaw/openclaw.json"
+OPENCLAW_CONFIG_RESTORED=0
+if [[ ! -f "$OPENCLAW_CONFIG" && -f "$SELECTED/openclaw.json" ]]; then
+  mkdir -p "$(dirname "$OPENCLAW_CONFIG")"
+  cp "$SELECTED/openclaw.json" "$OPENCLAW_CONFIG"
+  chmod 600 "$OPENCLAW_CONFIG"
+  chown "$APP_USER:$APP_USER" "$OPENCLAW_CONFIG" 2>/dev/null || true
+  OPENCLAW_CONFIG_RESTORED=1
+  log "openclaw.json restored"
+fi
+
+# Restore the OpenClaw workspace (memory, agent files, generated media, .git).
+# Existing files are never overwritten: --skip-old-files restores only what
+# is missing, so a wiped workspace is recovered without clobbering newer data.
+OPENCLAW_WORKSPACE="${OPENCLAW_WORKSPACE_DIR:-$OPENCLAW_HOME/.openclaw/workspace}"
+if [[ -f "$SELECTED/workspace.tar.gz" ]]; then
+  log "Restoring OpenClaw workspace (missing files only)..."
+  mkdir -p "$OPENCLAW_WORKSPACE"
+  tar -xzf "$SELECTED/workspace.tar.gz" -C "$OPENCLAW_WORKSPACE" --skip-old-files
+  chown -R "$APP_USER:$APP_USER" "$OPENCLAW_WORKSPACE" 2>/dev/null || true
+  log "Workspace restored (existing files were not overwritten)"
+fi
+
+if [[ "$OPENCLAW_CONFIG_RESTORED" == "1" ]]; then
+  log "Restarting OpenClaw gateway to apply restored config..."
+  sudo -u "$APP_USER" bash -lc 'export PATH="$HOME/.npm-global/bin:$PATH"; openclaw gateway restart' \
+    || log "WARNING: gateway restart failed"
 fi
 
 log "Starting services..."

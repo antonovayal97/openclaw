@@ -264,7 +264,13 @@ Stub-страница оплаты (`backend/app/api/routes/pay.py`): `GET /pay/
 - argon2id для паролей; подписанные TTL-сессии; CSRF double-submit.
 - Изоляция сессий: серверные ключи, reserved-неймспейсы исключены, тесты
   изоляции в `test_sessions.py`.
-- Webhook: проверка подписи + идемпотентность по unique constraint.
+- Защита данных агента: `AGENTS.md` в workspace и `SAFETY_DIRECTIVE` в каждом
+  запросе запрещают разрушительные команды (`rm -rf`, `git clean` и т.п.) без
+  явного подтверждения и защищают `.git/`, `memory/`, `.openclaw/`, конфиги и
+  сам workspace.
+- Webhook: проверка подписи + идемпотентность по unique constraint; план
+  привязан к платежу на сервере (`payments.plan_code`), `plan_code` из
+  формы/webhook не может повысить тариф.
 - SQL injection: только параметризованные запросы SQLAlchemy.
 - Файлы: лимит размера (`MAX_UPLOAD_MB`), проверка MIME, хранение вне web-root.
 - Не-root процессы; контейнеры без privileged.
@@ -276,10 +282,12 @@ Stub-страница оплаты (`backend/app/api/routes/pay.py`): `GET /pay/
 ## Резервное копирование
 
 - Ежедневно в 03:00 (cron): `pg_dump` (gzip) + `.env` + `openclaw.json` +
+  `workspace.tar.gz` (память, файлы агента, сгенерированные медиа, `.git`) +
   manifest с checksums. Каталог `backups/` (mode 700), файлы 600.
 - Ротация: хранится 14 последних копий.
 - Восстановление: `sudo ./manage.sh restore` — проверка checksums, ввод
-  `RESTORE, восстановление БД и конфига, healthcheck.
+  `RESTORE`, восстановление БД, конфигов и workspace (существующие файлы не
+  перезаписываются — восстанавливается только недостающее), healthcheck.
 - Бэкапы никогда не удаляются автоматически и не выгружаются наружу.
 
 ## Тестирование
@@ -290,11 +298,12 @@ pip install -r requirements.txt
 pytest tests/ -v
 ```
 
-46 тестов: регистрация, авторизация, CSRF, подписки, webhook-подпись и
-идемпотентность, stub-страница оплаты и webhook-активация, лимиты, rate
-limiting, изоляция сессий и данных, ошибки OpenClaw (409/503/timeout/
-unreachable), GDPR-удаление. Тесты используют временную SQLite-БД и
-MockTransport — внешние сервисы не нужны.
+99 тестов: регистрация, авторизация, CSRF, подписки, webhook-подпись и
+идемпотентность, stub-страница оплаты и webhook-активация, защита от подмены
+тарифа, лимиты, rate limiting, изоляция сессий и данных, директивы
+безопасности/вложений, ошибки OpenClaw (409/503/timeout/unreachable),
+GDPR-удаление. Тесты используют временную SQLite-БД и MockTransport —
+внешние сервисы не нужны.
 
 ## Структура проекта
 
@@ -322,8 +331,8 @@ clawsaas/
 │   │   ├── middleware/         # ServicesMiddleware
 │   │   ├── security/           # password (argon2), tokens, csrf
 │   │   └── utils/
-│   ├── migrations/             # alembic: 0001..0003
-│   └── tests/                  # pytest: 94 теста
+│   ├── migrations/             # alembic: 0001..0004
+│   └── tests/                  # pytest: 99 тестов
 ├── admin/                      # SPA админ-панели
 ├── nginx/                      # nginx.conf + conf.d шаблон сайта
 ├── scripts/                    # backup.sh, restore.sh, healthcheck.sh, fix-image-gen.sh
@@ -355,6 +364,11 @@ clawsaas/
    в workspace, бот добавляет инструкцию о прикреплении в КАЖДЫЙ запрос
    (`MEDIA_ATTACHMENT_DIRECTIVE` в `openclaw_service.py`) — страховка, если
    агент не следует инструкции workspace-файла.
+5. **У агента есть доступ к shell/файлам workspace.** Защита — инструкции
+   (`AGENTS.md` + `SAFETY_DIRECTIVE` в каждом запросе) и ежедневный бэкап
+   workspace (`workspace.tar.gz`). Полностью запретить агенту выполнять
+   команды на стороне OpenClaw без изменения его конфигурации нельзя;
+   поэтому восстановление из бэкапа — обязательная часть эксплуатации.
 
 ## Устранение неполадок
 
@@ -368,10 +382,12 @@ clawsaas/
 | `/api/health` degraded | `sudo ./manage.sh status`; смотрите checks |
 | Сертификат не выдан | Проверьте DNS; `certbot certonly --standalone -d DOMAIN -m EMAIL --agree-tos --non-interactive` |
 | Восстановление | `sudo ./manage.sh restore` |
+| Агент удалил/повредил файлы workspace | `sudo ./manage.sh restore <timestamp>` — восстановит БД, конфиги и недостающие файлы workspace из `workspace.tar.gz` (существующие файлы не перезаписываются). Проверьте, что ежедневный бэкап включён: `/etc/cron.d/clawsaas-backup` |
 
 ---
 
 **Готовность:** установка на чистый VPS → бот отвечает → регистрация →
 изолированная AI-сессия → OpenClaw обрабатывает сообщения → лимиты →
-админ-панель → backup/restore → 94 теста проходят. Активация подписок после
-подключения реального платёжного провайдера (раздел [Платежи](#платежи)).
+админ-панель → backup/restore (включая workspace) → 99 тестов проходят.
+Активация подписок после подключения реального платёжного провайдера
+(раздел [Платежи](#платежи)).

@@ -28,6 +28,7 @@ import asyncio
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy import func, select
@@ -60,6 +61,26 @@ MEDIA_ATTACHMENT_DIRECTIVE = (
     "«Файл: имя_файла.jpg», где имя точно из результата инструмента "
     "(details.outputs); файл лежит в workspace {workspace}. Строки MEDIA: не "
     "используй. Дослать файл позже нельзя.]"
+)
+
+# Data-safety directive appended to every request. The workspace AGENTS.md
+# alone proved insufficient (the agent ignored it and wiped the workspace
+# with a destructive command), so the same hard limits are restated on every
+# turn, like the media directive above.
+SAFETY_DIRECTIVE = (
+    "[Системно (ClawSaaS): безопасность данных. НИКОГДА не выполняй "
+    "разрушительные команды (rm, rm -rf, rmdir, unlink, truncate, shred, "
+    "find -delete, git clean, git reset --hard, mv поверх существующих "
+    "файлов, dd, mkfs, chmod -R, chown -R, перезапись через >) без явного "
+    "подтверждения пользователя в ЭТОМ ЖЕ сообщении. НИКОГДА не удаляй и не "
+    "перезаписывай .git/, memory/, .openclaw/, SOUL.md, USER.md, AGENTS.md, "
+    "IDENTITY.md, конфиги и сам workspace. НИКОГДА не запускай rm -rf ./ , "
+    "rm -rf * , rm -rf . , rm -rf ~ , rm -rf / . Если просят «удали всё» / "
+    "«очисти workspace» — перечисли конкретные файлы и запроси явное "
+    "подтверждение; подтверждение из прошлого сообщения не считается. "
+    "Удаляй только названные файлы, предварительно сохранив копию в "
+    "workspace/.backups/. Не трогай файлы вне workspace. Сомневаешься — не "
+    "удаляй, спроси.]"
 )
 
 
@@ -208,7 +229,8 @@ class OpenClawService:
         # has to guess an absolute path for the MEDIA: line.
         agent_text = (
             f"{text}\n\n"
-            f"{MEDIA_ATTACHMENT_DIRECTIVE.format(workspace=self._settings.openclaw_workspace_dir)}"
+            f"{MEDIA_ATTACHMENT_DIRECTIVE.format(workspace=self._settings.openclaw_workspace_dir)}\n\n"
+            f"{SAFETY_DIRECTIVE}"
         )
 
         if images:
@@ -320,6 +342,18 @@ class OpenClawService:
 
         Returns ``(content, content_type)`` or ``None`` on failure.
         """
+        # The path comes from the agent's reply. Restrict it to the media
+        # endpoint and reject traversal/absolute URLs so a crafted reply cannot
+        # make the bot call other Gateway endpoints with the operator token.
+        parsed = urlsplit(media_path)
+        if (
+            parsed.scheme
+            or parsed.netloc
+            or not parsed.path.startswith("/api/chat/media/")
+            or ".." in parsed.path.split("/")
+        ):
+            logger.warning("Rejected gateway media path: %r", media_path)
+            return None
         try:
             response = await self._client.get(media_path)
         except httpx.HTTPError as exc:

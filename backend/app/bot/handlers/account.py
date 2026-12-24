@@ -88,6 +88,9 @@ async def cmd_support(message: Message, services: BotServices) -> None:
 @router.callback_query(F.data.startswith("setlang:"))
 async def cb_setlang(callback: CallbackQuery, services: BotServices) -> None:
     code = callback.data.split(":", 1)[1]
+    if code not in {"ru", "en"}:
+        await callback.answer("Неизвестный язык", show_alert=True)
+        return
     async with services.db_session_factory() as db:
         user = await get_user_by_telegram(db, callback.from_user.id)
         if user is None:

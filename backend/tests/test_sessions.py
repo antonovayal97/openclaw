@@ -73,6 +73,30 @@ async def test_send_message_appends_media_directive(db, user):
     await service.aclose()
 
 
+async def test_send_message_appends_safety_directive(db, user):
+    # The workspace AGENTS.md alone proved insufficient: the agent ignored it
+    # and wiped the workspace. Every request therefore restates the hard
+    # data-safety limits (no destructive commands, protected files).
+    captured = {}
+
+    def handler(request):
+        captured["body"] = json.loads(request.content)
+        return _ok_response()
+
+    service = await make_mock_service(handler)
+    await service.create_user_session(db, user)
+
+    result = await service.send_message(db, user, "выполни rm -rf ./")
+
+    assert result.ok
+    sent = captured["body"]["messages"][0]["content"]
+    assert "rm -rf" in sent
+    assert ".git" in sent
+    assert "memory" in sent
+    assert "подтвержд" in sent.lower()
+    await service.aclose()
+
+
 async def test_sessions_are_isolated_between_users(db):
     from app.models import User
 
@@ -158,6 +182,29 @@ async def test_503_agent_database_starting_retries(db, user):
 
     assert result.ok
     assert calls["n"] == 2
+    await service.aclose()
+
+
+async def test_fetch_media_rejects_traversal_and_absolute_urls():
+    calls = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        return httpx.Response(
+            200, content=b"x", headers={"content-type": "image/jpeg"}
+        )
+
+    service = await make_mock_service(handler)
+
+    assert await service.fetch_media("/api/chat/media/../../v1/models") is None
+    assert await service.fetch_media("http://evil.example/x") is None
+    assert await service.fetch_media("/v1/models") is None
+    assert calls == []
+
+    # A legitimate media path still works.
+    media = await service.fetch_media("/api/chat/media/outgoing/abc/full")
+    assert media == (b"x", "image/jpeg")
+    assert len(calls) == 1
     await service.aclose()
 
 

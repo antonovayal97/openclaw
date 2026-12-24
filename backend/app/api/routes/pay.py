@@ -97,11 +97,13 @@ async def stub_checkout(
             f'<p class="muted">Этот платёж уже обработан.</p>',
         )
 
-    # Look up plan for display
+    # Look up plan for display. The payment's server-side plan binding wins
+    # over the ?plan= query parameter (which is only a display hint).
+    effective_plan_code = payment.plan_code or plan
     plan_obj = None
-    if plan:
+    if effective_plan_code:
         plan_obj = (
-            await db.execute(select(Plan).where(Plan.code == plan))
+            await db.execute(select(Plan).where(Plan.code == effective_plan_code))
         ).scalar_one_or_none()
 
     plan_name = html.escape(plan_obj.name or "") if plan_obj else "Тариф"
@@ -116,7 +118,7 @@ async def stub_checkout(
   <p><span class="badge">STUB-РЕЖИМ</span> <span class="muted">Заглушка платёжной системы для разработки</span></p>
 </div>
 <form method="post" action="/pay/stub/{payment_id}/pay">
-  <input type="hidden" name="plan_code" value="{html.escape(plan)}">
+  <input type="hidden" name="plan_code" value="{html.escape(effective_plan_code)}">
   <button type="submit" class="btn btn-pay">Оплатить {amount:.2f} {currency}</button>
   <a href="/pay/cancel" class="btn btn-cancel">Отменить</a>
 </form>
@@ -150,10 +152,19 @@ async def stub_pay(
         raise HTTPException(status_code=404, detail="Payment not found")
 
     if payment.status != PaymentStatus.PENDING.value:
-        # Already processed — redirect to success (idempotent).
-        return RedirectResponse("/pay/success", status_code=303)
+        if payment.status == PaymentStatus.SUCCEEDED.value:
+            # Already processed — redirect to success (idempotent).
+            return RedirectResponse("/pay/success", status_code=303)
+        raise HTTPException(status_code=400, detail="Payment is not pending")
 
-    if not plan_code:
+    # The plan is bound to the payment at checkout. Reject a mismatched
+    # plan_code instead of activating a more expensive plan than was paid for.
+    if payment.plan_code and plan_code and plan_code != payment.plan_code:
+        raise HTTPException(
+            status_code=400, detail="plan_code does not match the payment"
+        )
+    effective_plan_code = payment.plan_code or plan_code
+    if not effective_plan_code:
         raise HTTPException(
             status_code=400,
             detail="plan_code is required (should be included in the checkout URL)",
@@ -165,7 +176,7 @@ async def stub_pay(
         "type": "payment.succeeded",
         "data": {
             "payment_id": str(payment.id),
-            "plan_code": plan_code,
+            "plan_code": effective_plan_code,
             "external_ref": payment.external_id or f"stub_{payment.id}",
         },
     }

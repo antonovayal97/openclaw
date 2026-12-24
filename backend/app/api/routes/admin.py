@@ -72,6 +72,23 @@ class PlanUpdate(BaseModel):
 # ----------------------------------------------------------------------
 
 
+def _client_ip(request: Request) -> str:
+    """Resolve the real client IP behind the loopback nginx proxy.
+
+    The backend listens on 127.0.0.1 only, so request.client.host is always
+    the proxy (127.0.0.1) and would collapse every admin into one rate-limit
+    bucket. nginx overwrites X-Real-IP with $remote_addr and appends to
+    X-Forwarded-For, so those headers are trustworthy here.
+    """
+    real_ip = request.headers.get("X-Real-IP")
+    if real_ip:
+        return real_ip.strip()
+    forwarded = request.headers.get("X-Forwarded-For")
+    if forwarded:
+        return forwarded.split(",", 1)[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
 def _signer() -> SessionSigner:
     settings = get_settings()
     return SessionSigner(
@@ -133,8 +150,15 @@ async def login(
     if not settings.secret_key:
         raise HTTPException(status_code=500, detail="SECRET_KEY is not configured")
 
-    ip = request.client.host if request.client else "unknown"
+    ip = _client_ip(request)
     now = time.time()
+    # Bound the in-memory map: drop buckets whose last attempt is outside the
+    # window when it grows large (many distinct IPs).
+    if len(_login_attempts) > 1000:
+        for key in list(_login_attempts):
+            bucket = _login_attempts[key]
+            if not bucket or now - bucket[-1] > LOGIN_WINDOW_SECONDS:
+                _login_attempts.pop(key, None)
     attempts = _login_attempts.setdefault(ip, [])
     attempts[:] = [t for t in attempts if now - t < LOGIN_WINDOW_SECONDS]
     if len(attempts) >= MAX_LOGIN_ATTEMPTS:
@@ -458,7 +482,9 @@ async def list_payments(
     admin: AdminUser = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    stmt = select(Payment).order_by(Payment.created_at.desc()).limit(min(limit, 500))
+    stmt = select(Payment).order_by(Payment.created_at.desc()).limit(
+        max(1, min(limit, 500))
+    )
     if user_id:
         try:
             stmt = stmt.where(Payment.user_id == uuid.UUID(user_id))
@@ -471,6 +497,7 @@ async def list_payments(
                 "id": str(p.id),
                 "user_id": str(p.user_id),
                 "provider": p.provider,
+                "plan_code": p.plan_code,
                 "external_id": p.external_id,
                 "amount_cents": p.amount_cents,
                 "currency": p.currency,
@@ -537,7 +564,7 @@ async def recent_errors(
             .join(User, UsageRecord.user_id == User.id)
             .where(UsageRecord.status == "error")
             .order_by(UsageRecord.created_at.desc())
-            .limit(min(limit, 200))
+            .limit(max(1, min(limit, 200)))
         )
     ).all()
     return {

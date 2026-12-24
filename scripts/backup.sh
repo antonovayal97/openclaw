@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
-# ClawSaaS backup: PostgreSQL dump + application configs + manifest.
-# Secrets (.env, openclaw.json) are stored with mode 600 inside the private
-# backup directory; backups are NEVER uploaded anywhere automatically.
+# ClawSaaS backup: PostgreSQL dump + application configs + OpenClaw workspace
+# + manifest. Secrets (.env, openclaw.json) and the workspace archive are
+# stored with mode 600 inside the private backup directory; backups are NEVER
+# uploaded anywhere automatically.
 #
 # Usage: scripts/backup.sh
 # Scheduled daily at 03:00 via /etc/cron.d/clawsaas-backup (install.sh).
@@ -11,6 +12,7 @@ set -euo pipefail
 
 INSTALL_DIR="${INSTALL_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 BACKUP_DIR="$INSTALL_DIR/backups"
+APP_USER="${APP_USER:-clawsaas}"
 KEEP_DAILY=14
 
 cd "$INSTALL_DIR"
@@ -44,17 +46,40 @@ if [[ -f .env ]]; then
   chmod 600 "$DEST/env.backup"
 fi
 
-OPENCLAW_CONFIG="$(sudo -u clawsaas bash -lc 'echo $HOME')/.openclaw/openclaw.json"
+OPENCLAW_HOME="$(getent passwd "$APP_USER" | cut -d: -f6)"
+[[ -n "$OPENCLAW_HOME" ]] || OPENCLAW_HOME="/home/$APP_USER"
+OPENCLAW_CONFIG="$OPENCLAW_HOME/.openclaw/openclaw.json"
 if [[ -f "$OPENCLAW_CONFIG" ]]; then
-  sudo -u clawsaas cat "$OPENCLAW_CONFIG" > "$DEST/openclaw.json"
+  sudo -u "$APP_USER" cat "$OPENCLAW_CONFIG" > "$DEST/openclaw.json"
   chmod 600 "$DEST/openclaw.json"
+fi
+
+# --- 2b. OpenClaw workspace (memory, agent files, generated media, .git) ---
+# Without this, a destructive agent command (e.g. rm -rf ./) or a bad edit
+# permanently destroys the user's memory and generated files.
+OPENCLAW_WORKSPACE="${OPENCLAW_WORKSPACE_DIR:-$OPENCLAW_HOME/.openclaw/workspace}"
+if [[ -d "$OPENCLAW_WORKSPACE" ]]; then
+  log "Archiving OpenClaw workspace..."
+  # The agent may write while we archive; tar exits non-zero on "file changed
+  # as we read it" even though the archive is valid. Verify it instead of
+  # failing the whole backup.
+  if ! tar -czf "$DEST/workspace.tar.gz" -C "$OPENCLAW_WORKSPACE" .; then
+    log "WARNING: workspace changed during backup; verifying archive..."
+    tar -tzf "$DEST/workspace.tar.gz" >/dev/null || {
+      log "ERROR: workspace archive is invalid"
+      exit 1
+    }
+  fi
+  chmod 600 "$DEST/workspace.tar.gz"
+else
+  log "OpenClaw workspace not found at $OPENCLAW_WORKSPACE — skipping."
 fi
 
 # --- 3. Manifest with checksums ---
 log "Writing manifest..."
 (
   cd "$DEST"
-  sha256sum database.sql.gz env.backup openclaw.json 2>/dev/null > manifest.sha256 || true
+  sha256sum database.sql.gz env.backup openclaw.json workspace.tar.gz 2>/dev/null > manifest.sha256 || true
 )
 
 # --- 4. Rotation (only inside the backups directory) ---
