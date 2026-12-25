@@ -16,6 +16,7 @@ MAIN_MENU = ReplyKeyboardMarkup(
         [KeyboardButton(text="🤖 Мой AI-ассистент")],
         [KeyboardButton(text="💳 Подписка")],
         [KeyboardButton(text="📊 Использование")],
+        [KeyboardButton(text="⏰ Напоминания")],
         [KeyboardButton(text="⚙️ Настройки")],
         [KeyboardButton(text="🆘 Поддержка")],
     ],
@@ -68,6 +69,10 @@ async def cmd_help(message: Message, services: BotServices) -> None:
         "/usage — использование\n"
         "/account — мой аккаунт\n"
         "/settings — настройки AI\n"
+        "/remind — создать напоминание\n"
+        "/reminders — мои напоминания\n"
+        "/digest — дайджест использования\n"
+        "/timezone — часовой пояс\n"
         "/support — поддержка\n\n"
         "Просто отправьте сообщение, чтобы пообщаться с AI. "
         "Поддерживаются текст, изображения и голосовые сообщения.",

@@ -31,6 +31,15 @@ class User(Base):
     language_code: Mapped[str] = mapped_column(String(8), nullable=False, default="en")
     personal_instructions: Mapped[str | None] = mapped_column(Text)
 
+    # Reminder/digest preferences. Timezone is an IANA name (e.g. Europe/Moscow).
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="UTC")
+    digest_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    digest_frequency: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="daily"
+    )
+    digest_hour: Mapped[int] = mapped_column(Integer, nullable=False, default=9)
+    last_digest_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
     # OpenClaw session routing (server-derived only)
     ai_session_key: Mapped[str | None] = mapped_column(String(160))
     ai_session_gen: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

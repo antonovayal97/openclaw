@@ -211,6 +211,13 @@ OPENCLAW_GATEWAY_URL=http://127.0.0.1:18789
 OPENCLAW_GATEWAY_TOKEN=${OPENCLAW_GATEWAY_TOKEN}
 OPENCLAW_MODEL=openclaw/default
 OPENCLAW_TIMEOUT_SECONDS=300
+OPENCLAW_STATE_DIR=/home/${APP_USER}/.openclaw
+OPENCLAW_CONFIG_PATH=/home/${APP_USER}/.openclaw/openclaw.json
+OPENCLAW_WORKSPACE_DIR=/home/${APP_USER}/.openclaw/workspace
+OPENCLAW_PER_USER_AGENTS=true
+# Per-agent OpenClaw sandbox (requires Docker access for the clawsaas user and
+# the openclaw-sandbox:trixie-slim image; see README «Изоляция пользователей»).
+OPENCLAW_AGENT_SANDBOX=false
 
 # Speech-to-text (voice messages). Reuses the OpenRouter key collected
 # above; set STT_API_KEY= (empty) to disable voice support.
@@ -330,6 +337,10 @@ if [[ ! -f "$OPENCLAW_CONFIG" ]]; then
       }
     }
   },
+  \"tools\": {
+    \"agentToAgent\": { \"enabled\": false },
+    \"sessions\": { \"visibility\": \"self\" }
+  },
   \"agents\": {
     \"defaults\": {
       \"model\": { \"primary\": \"openrouter/openai/gpt-5.6\" },
@@ -352,6 +363,14 @@ fi
 
 # An existing openclaw.json is kept as-is, so an older deployment would never
 # receive the image-generation config. Warn with the exact block to add.
+if [[ -f "$OPENCLAW_CONFIG" ]] && ! grep -q "agentToAgent" "$OPENCLAW_CONFIG"; then
+  warn "openclaw.json has no tools.agentToAgent.enabled=false — agents may read"
+  warn "each other's sessions. Add to it (JSON5):"
+  cat <<'JSON'
+  "tools": { "agentToAgent": { "enabled": false }, "sessions": { "visibility": "self" } }
+JSON
+fi
+
 if [[ -f "$OPENCLAW_CONFIG" ]] && ! grep -q "mediaModels" "$OPENCLAW_CONFIG"; then
   warn "openclaw.json has no agents.defaults.mediaModels.image — the agent will"
   warn "not see the image_generate tool and cannot create images. Add to it (JSON5):"

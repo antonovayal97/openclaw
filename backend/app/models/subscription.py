@@ -87,6 +87,14 @@ class Subscription(Base):
         DateTime(timezone=True), index=True, nullable=False
     )
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set once the scheduler has sent a pre-expiry reminder for this period.
+    expiry_reminder_sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    # Set once the scheduler has sent an "expired" notification for this period.
+    expired_notified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow

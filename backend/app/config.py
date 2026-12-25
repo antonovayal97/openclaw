@@ -43,7 +43,21 @@ class Settings(BaseSettings):
     # Workspace where the OpenClaw agent saves generated media. Mounted
     # read-only into the bot container at the SAME path, so ``file://`` links
     # the agent puts in its replies can be resolved and delivered to users.
+    # Per-user data lives under ``<workspace>/users/<uuid>/``.
     openclaw_workspace_dir: str = "/home/clawsaas/.openclaw/workspace"
+    # OpenClaw state directory (contains openclaw.json, agents/, workspace/).
+    # Mounted read-write into the backend container so it can provision one
+    # isolated OpenClaw agent per user (see services/agent_provisioner.py).
+    openclaw_state_dir: str = "/home/clawsaas/.openclaw"
+    # Explicit config path; empty means ``<openclaw_state_dir>/openclaw.json``.
+    openclaw_config_path: str = ""
+    # One OpenClaw agent per user (own workspace, agentDir and sessions).
+    # When the state dir is not accessible the service falls back to the
+    # default agent while still scoping files to the user's workspace.
+    openclaw_per_user_agents: bool = True
+    # Optional per-agent sandbox (requires a configured OpenClaw sandbox
+    # backend). Off by default; enable for a hard filesystem boundary.
+    openclaw_agent_sandbox: bool = False
 
     # --- Speech-to-text (voice messages) ---
     # Any OpenAI-compatible /audio/transcriptions endpoint (OpenRouter,
@@ -71,6 +85,20 @@ class Settings(BaseSettings):
     bot_rate_limit_per_minute: int = 10
     api_rate_limit_per_minute: int = 60
 
+    # --- Scheduler: reminders, expiry notices, digests ---
+    scheduler_enabled: bool = True
+    scheduler_interval_seconds: int = 30
+    # Days before subscription expiry to send a reminder (0 disables).
+    subscription_reminder_days: int = 3
+    # Notify about an expired subscription only if it expired within this
+    # many days (avoids a flood of old notices after enabling the feature).
+    expired_notice_window_days: int = 7
+    # Global default for digests; the admin panel can override it via
+    # SystemSetting (digest_enabled).
+    digest_enabled: bool = True
+    reminder_max_per_user: int = 50
+    reminder_retention_days: int = 30
+
     # --- Deployment metadata ---
     domain: str = "example.com"
     admin_email: str = "admin@example.com"
@@ -79,6 +107,12 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.environment == "production"
+
+    @property
+    def openclaw_config_file(self) -> str:
+        if self.openclaw_config_path:
+            return self.openclaw_config_path
+        return f"{self.openclaw_state_dir.rstrip('/')}/openclaw.json"
 
 
 @lru_cache

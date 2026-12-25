@@ -37,6 +37,7 @@
       <button class="tab-btn" data-tab="users">Users</button>
       <button class="tab-btn" data-tab="subscriptions">Subscriptions</button>
       <button class="tab-btn" data-tab="payments">Payments</button>
+      <button class="tab-btn" data-tab="reminders">Reminders</button>
       <button class="tab-btn" data-tab="system">System</button>
       <button class="tab-btn" data-tab="settings">Settings</button>
     </nav>
@@ -100,6 +101,29 @@
         </div>
       </section>
 
+      <section id="tab-reminders" class="tab hidden">
+        <div class="toolbar">
+          <select id="reminders-filter">
+            <option value="">Все</option>
+            <option value="pending">Ожидают</option>
+            <option value="sent">Отправлены</option>
+            <option value="cancelled">Отменены</option>
+            <option value="failed">Ошибки</option>
+          </select>
+        </div>
+        <div class="table-wrap">
+          <table id="reminders-table">
+            <thead>
+              <tr>
+                <th>Telegram ID</th><th>Текст</th><th>Когда</th>
+                <th>Статус</th><th>Отправлено</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
       <section id="tab-system" class="tab hidden">
         <div id="system-cards" class="cards"></div>
         <h2>Последние ошибки AI</h2>
@@ -140,6 +164,13 @@
           </label>
           <label>Системные инструкции
             <textarea id="set-instructions" rows="6"></textarea>
+          </label>
+          <label class="checkbox-label">
+            <input id="set-digest-enabled" type="checkbox">
+            Дайджесты включены (глобально)
+          </label>
+          <label>Напоминать о подписке за N дней
+            <input id="set-sub-reminder-days" type="number" min="0" max="30">
           </label>
           <button type="submit" class="btn primary">Сохранить</button>
           <div id="settings-msg" class="muted"></div>

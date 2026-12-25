@@ -16,9 +16,10 @@ from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
 
 from app.bot.context import build_services
-from app.bot.handlers import account, billing, chat, start
+from app.bot.handlers import account, billing, chat, reminders, start
 from app.config import get_settings
 from app.middleware.services import ServicesMiddleware
+from app.services.scheduler_service import SchedulerService
 
 logger = logging.getLogger(__name__)
 
@@ -46,16 +47,29 @@ async def main() -> None:
     dp.include_router(start.router)
     dp.include_router(billing.router)
     dp.include_router(account.router)
+    dp.include_router(reminders.router)
     dp.include_router(chat.router)  # catch-all last
 
+    scheduler = SchedulerService(
+        bot=bot,
+        db_session_factory=services.db_session_factory,
+        settings=settings,
+        reminders=services.reminders,
+        digests=services.digests,
+        usage=services.usage,
+        subscriptions=services.subscriptions,
+    )
     health = await services.openclaw.health_check()
     logger.info("OpenClaw gateway health at startup: %s", health)
 
     await bot.delete_webhook(drop_pending_updates=True)
     logger.info("Starting Telegram bot polling")
     try:
+        if settings.scheduler_enabled:
+            await scheduler.start()
         await dp.start_polling(bot)
     finally:
+        await scheduler.stop()
         await services.openclaw.aclose()
         await services.stt.aclose()
         await bot.session.close()

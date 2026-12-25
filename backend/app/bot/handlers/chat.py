@@ -16,6 +16,7 @@ import mimetypes
 import re
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 
@@ -27,7 +28,13 @@ from sqlalchemy import select
 from app.bot.common import get_user_by_telegram, send_plans
 from app.bot.context import BotServices
 from app.models import User
+from app.utils.reminder_text import (
+    extract_reminder_directives,
+    looks_like_reminder_request,
+    strip_reminder_trigger,
+)
 from app.utils.text import split_message
+from app.utils.timeparse import format_local, parse_when, parse_when_prefix
 
 logger = logging.getLogger(__name__)
 
@@ -211,10 +218,12 @@ async def _deliver_referenced_files(
 ) -> tuple[int, int]:
     """Read and send files the agent referenced in its reply.
 
-    The OpenClaw workspace is mounted read-only into the bot container at the
-    same path, so ``file://`` links and bare filenames in the reply can be
-    resolved and sent. A file referenced more than once (e.g. as both a
-    ``file://`` link and a bare name) is sent only once. ``sent_hashes``
+    The user's private workspace is mounted read-only into the bot container
+    at the same path, so ``file://`` links and bare filenames in the reply can
+    be resolved and sent. Only files inside that directory are deliverable:
+    references to other users' workspaces are rejected. A file referenced
+    more than once (e.g. as both a ``file://`` link and a bare name) is sent
+    only once. ``sent_hashes``
     tracks content already delivered in this reply (shared with the gateway
     media path) so the same image is not sent twice when the agent references
     it both as a workspace file and via a gateway media link.
@@ -231,8 +240,8 @@ async def _deliver_referenced_files(
     workspace = Path(workspace_dir)
     if not workspace.is_dir():
         logger.warning(
-            "Agent referenced %d file(s) but workspace %s is not present in "
-            "the bot container — check the OPENCLAW_WORKSPACE_DIR mount",
+            "Agent referenced %d file(s) but user workspace %s is not present "
+            "in the bot container — check the OPENCLAW_WORKSPACE_DIR mount",
             len(refs),
             workspace_dir,
         )
@@ -403,6 +412,62 @@ def _claims_media_without_attachment(
     )
 
 
+async def _create_reminders_from_ai(
+    db,
+    services: BotServices,
+    user: User,
+    user_text: str,
+    reminder_specs: list[tuple[str, str]],
+) -> tuple[list, list[str]]:
+    """Create reminders parsed from the agent reply (or a simple fallback).
+
+    Returns ``(created_reminders, errors)``. Errors are user-facing strings.
+    """
+    created: list = []
+    errors: list[str] = []
+    now = datetime.now(timezone.utc)
+
+    async def _add_due(due_at: datetime, reminder_text: str) -> None:
+        if due_at <= now:
+            errors.append("Время напоминания уже прошло")
+            return
+        if not reminder_text:
+            errors.append("Пустой текст напоминания")
+            return
+        pending = await services.reminders.count_pending(db, user)
+        if pending >= services.settings.reminder_max_per_user:
+            errors.append(
+                f"Достигнут лимит активных напоминаний "
+                f"({services.settings.reminder_max_per_user})"
+            )
+            return
+        reminder = await services.reminders.create(db, user, reminder_text, due_at)
+        created.append(reminder)
+
+    if reminder_specs:
+        for when_text, reminder_text in reminder_specs:
+            due_at = parse_when(when_text, user.timezone)
+            if due_at is None:
+                errors.append(
+                    f"Не удалось разобрать время: {html.escape(when_text)}"
+                )
+                continue
+            await _add_due(due_at, reminder_text)
+        return created, errors
+
+    # Fallback: the agent did not emit REMINDER:, but the user clearly asked
+    # for a reminder. Try the deterministic parser on the user's text.
+    if looks_like_reminder_request(user_text):
+        parsed = parse_when_prefix(
+            strip_reminder_trigger(user_text), user.timezone
+        )
+        if parsed is not None:
+            due_at, reminder_text = parsed
+            if reminder_text:
+                await _add_due(due_at, reminder_text)
+    return created, errors
+
+
 async def _process(
     message: Message,
     services: BotServices,
@@ -495,16 +560,23 @@ async def _process(
         )
 
         if result.ok:
-            reply_text = result.text or ""
+            raw_reply = result.text or ""
+            reply_text, reminder_specs = extract_reminder_directives(raw_reply)
+            created_reminders, reminder_errors = await _create_reminders_from_ai(
+                db, services, user, text, reminder_specs
+            )
             await services.memory.save_message(db, user.id, "user", text)
             await services.memory.save_message(db, user.id, "assistant", reply_text)
             display_text = _strip_file_references(reply_text)
             display_text = _strip_gateway_media(display_text)
-            for part in split_message(display_text or "(пустой ответ)"):
-                await message.answer(part)
+            if display_text:
+                for part in split_message(display_text):
+                    await message.answer(part)
+            elif not created_reminders and not reminder_errors:
+                await message.answer("(пустой ответ)")
             sent_hashes: set[bytes] = set()
             file_refs, file_delivered = await _deliver_referenced_files(
-                message, reply_text, services.settings.openclaw_workspace_dir, sent_hashes
+                message, reply_text, services.openclaw.user_workspace_dir(user), sent_hashes
             )
             gateway_refs, gateway_delivered = await _deliver_gateway_media(
                 message, services, reply_text, sent_hashes
@@ -537,6 +609,18 @@ async def _process(
                     "но вложения нет — вероятно, генерация не удалась. "
                     "Дослать его позже нельзя: напишите запрос ещё раз или "
                     "обратитесь в /support."
+                )
+            if created_reminders:
+                lines = ["⏰ <b>Напоминание создано</b>"]
+                for reminder in created_reminders:
+                    lines.append(
+                        f"• <b>{format_local(reminder.due_at, user.timezone)}</b> — "
+                        f"{html.escape(reminder.text)}"
+                    )
+                await message.answer("\n".join(lines))
+            if reminder_errors:
+                await message.answer(
+                    "⚠️ " + "\n".join(f"• {e}" for e in reminder_errors)
                 )
         else:
             await message.answer(

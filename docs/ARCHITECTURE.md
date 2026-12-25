@@ -75,15 +75,23 @@ openclaw gateway status
 стабильный session key; повторные вызовы с тем же `user` продолжают ту же сессию агента.
 
 **Решение ClawSaaS:**
-- `user` = `clawsaas-u<UUID>` где UUID — внутренний user ID из PostgreSQL.
+- **Отдельный агент на пользователя.** Backend провижинит агента `u<uuid>`
+  (`agents.entries.u<uuid>` в `openclaw.json`, hot-reload) со своим workspace
+  (`workspace/users/<uuid>/`), `agentDir` и хранилищем сессий. Запросы идут с
+  `model: "openclaw/u<uuid>"`. Это документированный способ изоляции данных
+  (документация OpenClaw: session ownership — не граница безопасности; для
+  разделения файлов/сессий нужны отдельные агенты или шлюзы).
+- `user` = `clawsaas-u<UUID>-g<gen>` где UUID — внутренний user ID из PostgreSQL.
 - Значение `user` формируется ТОЛЬКО сервером из аутентифицированного internal user ID.
 - Пользовательский ввод НИКОГДА не попадает в `user` / `x-openclaw-session-key`.
-- Сброс сессии = ротация session key (новый `user`-алиас `clawsaas-u<UUID>-r<N>`),
-  старая сессия остаётся в хранилище Gateway но недостижима. Это единственный
-  документированный способ без выдуманных API.
-- Документация multi-user прямо гласит: session ownership — не граница безопасности.
-  Граница безопасности — наш backend: токен Gateway имеет уровень operator и хранится
-  только в server-side окружении; Gateway слушает только loopback.
+- Сброс сессии = ротация session key; старая сессия остаётся в хранилище Gateway,
+  но недостижима. Удаление аккаунта удаляет агента, workspace и состояние.
+- Доставка файлов в боте резолвит ссылки только внутри workspace пользователя.
+- `tools.agentToAgent.enabled=false`, `tools.sessions.visibility="self"` в
+  `openclaw.json`; при необходимости включается per-agent sandbox
+  (`OPENCLAW_AGENT_SANDBOX=true`).
+- Токен Gateway имеет уровень operator и хранится только в server-side окружении;
+  Gateway слушает только loopback.
 
 ### 1.4 Лимиты и коды ошибок API
 
@@ -131,9 +139,9 @@ graph TD
     API --> SM[Subscription Manager]
     API --> UM[Usage Manager]
     API --> OC[OpenClaw Gateway 127.0.0.1:18789]
-    OC --> S1[Session user-1]
-    OC --> S2[Session user-2]
-    OC --> S3[Session user-3]
+    OC --> A1[Agent u1 + workspace/users/u1]
+    OC --> A2[Agent u2 + workspace/users/u2]
+    OC --> A3[Agent u3 + workspace/users/u3]
     OC --> LLM[AI Provider API]
     NG[Nginx HTTPS] --> API
     NG --> ADM[Admin Panel /admin]
@@ -143,7 +151,8 @@ graph TD
 Поток сообщения пользователя:
 1. Telegram → aiogram handler → проверка подписки и лимитов (PostgreSQL/Redis).
 2. Backend → `POST http://127.0.0.1:18789/v1/chat/completions` с Bearer-токеном Gateway,
-   `model: "openclaw/default"`, `user: "clawsaas-u<uuid>"`, текст/изображения.
+   `model: "openclaw/u<uuid>"` (агент пользователя), `user: "clawsaas-u<uuid>-g<gen>"`,
+   текст/изображения.
 3. Инкремент счётчика использования (серверный).
 4. Ответ → Telegram (с typing indicator, таймаутом, разбиением длинных сообщений).
 
@@ -183,25 +192,30 @@ graph TD
 | `backend/app/bot/handlers/chat.py` | Чат с AI: текст/фото/документы, typing, лимиты |
 | `backend/app/bot/handlers/billing.py` | /subscribe /plan /usage, кнопки оплаты |
 | `backend/app/bot/handlers/account.py` | /account /settings /support, сброс истории, удаление |
+| `backend/app/bot/handlers/reminders.py` | /remind /reminders /digest /timezone, отмена напоминаний |
 | `backend/app/services/openclaw_service.py` | Интеграция Gateway (контракт из раздела 1) |
 | `backend/app/services/usage_service.py` | Счётчики, лимиты, rate limiting, стоимость |
 | `backend/app/services/subscription_service.py` | Подписки, продление, отмена, блокировка |
 | `backend/app/services/memory_service.py` | История диалогов, настройки, язык, инструкции |
 | `backend/app/services/payment_provider.py` | Абстракция PaymentProvider + заглушка |
+| `backend/app/services/reminder_service.py` | CRUD напоминаний, выборка due, очистка |
+| `backend/app/services/digest_service.py` | Сводка использования/подписки, расписание дайджестов |
+| `backend/app/services/scheduler_service.py` | Фоновый планировщик: напоминания, окончание подписки, дайджесты |
 | `backend/app/models/user.py` | User, AdminUser |
 | `backend/app/models/subscription.py` | Subscription, Plan |
 | `backend/app/models/usage.py` | UsageRecord, UsageDaily |
 | `backend/app/models/payment.py` | Payment, WebhookEvent |
+| `backend/app/models/reminder.py` | Reminder, ReminderStatus |
 | `backend/app/schemas/` | Pydantic-схемы API |
 | `backend/app/middleware/` | Rate limit, security headers, логирование |
 | `backend/app/security/` | Хеш паролей (argon2), JWT/сессии, CSRF, подпись webhook |
-| `backend/app/utils/` | Хелперы (пагинация, время, разбиение сообщений) |
+| `backend/app/utils/` | Хелперы (пагинация, время, разбиение сообщений, `timeparse.py`, `reminder_text.py`) |
 | `backend/migrations/` | Alembic: env.py, versions/ |
 
 ### admin/
 | Файл | Назначение |
 |---|---|
-| `admin/index.html` | SPA-панель: dashboard/users/subscriptions/system/settings |
+| `admin/index.html` | SPA-панель: dashboard/users/subscriptions/payments/reminders/system/settings |
 | `admin/assets/css/style.css` | Стили |
 | `admin/assets/js/app.js` | Логика панели (fetch API, CSRF) |
 
@@ -226,6 +240,7 @@ graph TD
 | `tests/test_security.py` | CSRF, подпись webhook, rate limit, path traversal |
 | `tests/test_sessions.py` | Изоляция сессий, ротация key, недоверие клиентскому вводу |
 | `tests/test_usage.py` | Лимиты, счётчики, повторная обработка webhook |
+| `tests/test_reminders.py` | Парсинг времени, напоминания, планировщик, дайджесты, админ-API |
 
 ---
 
@@ -234,6 +249,10 @@ graph TD
 1. Gateway и PostgreSQL/Redis не публикуются; Gateway только `127.0.0.1:18789`.
 2. Токен Gateway (`OPENCLAW_GATEWAY_TOKEN`) — только в `.env` на сервере, права 600.
 3. Session key выводится сервером из internal user ID; вход пользователя не участвует.
+   На каждого пользователя — отдельный OpenClaw-агент (`u<uuid>`) со своим workspace
+   (`workspace/users/<uuid>/`), `agentDir` и сессиями; доставка файлов ограничена
+   каталогом пользователя; `tools.agentToAgent.enabled=false`,
+   `tools.sessions.visibility="self"`.
 4. Подписка активируется только по верифицированному webhook (подпись + идемпотентность
    по event ID), не по success URL.
 5.argon2 для паролей админов; CSRF-токены; сессии админа с TTL.
@@ -246,6 +265,8 @@ graph TD
     разрушительные команды без подтверждения и защищают `.git/`, `memory/`,
     `.openclaw/`, конфиги и workspace; workspace ежедневно бэкапится
     (`workspace.tar.gz`) и восстанавливается без перезаписи существующих файлов.
+    `MODEL_DISCLOSURE_DIRECTIVE` в каждом запросе и раздел в `AGENTS.md`
+    запрещают агенту раскрывать модель/провайдера/версию.
 12. План привязан к платежу (`payments.plan_code`); `plan_code` из формы/webhook
     не может повысить тариф; повторный success-event не продлевает подписку.
 
@@ -254,13 +275,15 @@ graph TD
 | Риск | Митигация |
 |---|---|
 | Токен Gateway = operator-доступ | Только loopback; backend — единственный клиент |
-| Сессии не изолированы по умолчанию OpenClaw | Ключ сессии серверный; тесты изоляции в `test_sessions.py` |
+| Сессии/файлы не изолированы по умолчанию OpenClaw | Отдельный агент и workspace на пользователя; серверный ключ сессии; доставка только из каталога пользователя; тесты в `test_sessions.py`, `test_isolation.py` |
 | Usage-токены недоступны | Биллинг по серверным счётчикам запросов |
 | 503 при старте Gateway | Ретрай с `Retry-After`; healthcheck в manage.sh |
 | Архивированная сессия (409) | Авто-ротация ключа при 409 |
 | Длинный ответ AI > лимита Telegram (4096) | Разбиение сообщений |
 | Агент выполняет разрушительную команду / удаляет workspace | Запрет в `AGENTS.md` + `SAFETY_DIRECTIVE` в каждом запросе; ежедневный `workspace.tar.gz` в бэкапе; restore без перезаписи |
 | Подмена `plan_code` при оплате | `payments.plan_code` привязан к платежу на сервере; форма/webhook не может повысить тариф |
+| Дублирование напоминаний/дайджестов при нескольких репликах бота | Планировщик запускается в одном процессе бота; при горизонтальном масштабировании нужен внешний планировщик или распределённая блокировка |
+| Агент не вернул `REMINDER:`-строку | Директива добавляется только при триггере напоминания; для простых форматов есть детерминированный fallback |
 
 ## 6. План этапов
 

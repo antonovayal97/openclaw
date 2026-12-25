@@ -48,6 +48,11 @@ services:
     network_mode: host
     command: uvicorn app.main:app --host 127.0.0.1 --port 8000
     env_file: .env
+    # Read-write access to the OpenClaw state dir: the backend provisions one
+    # isolated agent per user (agents.entries.<id> in openclaw.json, hot-reloaded
+    # by the Gateway) and creates private workspaces under workspace/users/<uuid>.
+    volumes:
+      - ${OPENCLAW_STATE_DIR:-/home/clawsaas/.openclaw}:${OPENCLAW_STATE_DIR:-/home/clawsaas/.openclaw}
     restart: unless-stopped
     healthcheck:
       test:

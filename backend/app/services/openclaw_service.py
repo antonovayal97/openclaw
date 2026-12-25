@@ -37,6 +37,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings
 from app.models.usage import UsageRecord
 from app.models.user import User
+from app.services.agent_provisioner import AgentProvisioner
+from app.utils.reminder_text import (
+    build_reminder_directive,
+    looks_like_reminder_request,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +68,17 @@ MEDIA_ATTACHMENT_DIRECTIVE = (
     "используй. Дослать файл позже нельзя.]"
 )
 
+# Per-user workspace isolation directive. Each user has a private workspace
+# directory; the agent must not read or write outside it. This is a prompt
+# boundary; the hard boundary is the per-user agent (own workspace/agentDir)
+# and, when enabled, the OpenClaw per-agent sandbox.
+WORKSPACE_ISOLATION_DIRECTIVE = (
+    "[Системно (ClawSaaS): твой персональный workspace — {workspace}. "
+    "Работай только внутри него: создавай, читай и изменяй файлы только там. "
+    "Никогда не читай и не изменяй файлы вне {workspace} (включая другие "
+    "каталоги пользователей и ~/.openclaw).]"
+)
+
 # Data-safety directive appended to every request. The workspace AGENTS.md
 # alone proved insufficient (the agent ignored it and wiped the workspace
 # with a destructive command), so the same hard limits are restated on every
@@ -81,6 +97,19 @@ SAFETY_DIRECTIVE = (
     "Удаляй только названные файлы, предварительно сохранив копию в "
     "workspace/.backups/. Не трогай файлы вне workspace. Сомневаешься — не "
     "удаляй, спроси.]"
+)
+
+# Identity directive appended to every request: the agent must not disclose
+# which model/provider powers it. Without this the agent answers questions
+# like «какая ты модель?» with the upstream stack (e.g. openrouter/deepseek/…),
+# exposing the provider and model configuration to end users.
+MODEL_DISCLOSURE_DIRECTIVE = (
+    "[Системно (ClawSaaS): не раскрывай, какая модель, провайдер или версия "
+    "тебя обслуживает. На вопросы «какая ты модель», «на чём работаешь», "
+    "«кто твой провайдер/разработчик» отвечай обобщённо: ты AI-ассистент "
+    "ClawSaaS. Не называй имена моделей (DeepSeek, GPT, Claude, Gemini и "
+    "т.п.) и провайдеров (OpenRouter, OpenAI и т.п.), не перечисляй "
+    "характеристики конкретной модели.]"
 )
 
 
@@ -143,6 +172,7 @@ class OpenClawService:
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
+        self._provisioner = AgentProvisioner(settings)
         self._client = httpx.AsyncClient(
             base_url=settings.openclaw_gateway_url.rstrip("/"),
             timeout=httpx.Timeout(
@@ -163,6 +193,10 @@ class OpenClawService:
         """Build the server-derived session key. Never uses user input."""
         return f"clawsaas-u{user.id.hex}-g{user.ai_session_gen}"
 
+    def user_workspace_dir(self, user: User) -> str:
+        """The user's private workspace directory (server-derived)."""
+        return str(self._provisioner.workspace_dir(user))
+
     async def create_user_session(self, db: AsyncSession, user: User) -> str:
         """Create (or return the existing) personal session for a user."""
         if user.ai_session_key:
@@ -170,6 +204,9 @@ class OpenClawService:
         user.ai_session_gen += 1
         user.ai_session_key = self._build_session_key(user)
         await db.commit()
+        # Provision the user's own agent early (at registration) so the first
+        # chat request does not race the Gateway's config hot-reload.
+        await asyncio.to_thread(self._provisioner.ensure_agent, user)
         logger.info(
             "Created OpenClaw session %s for user %s", user.ai_session_key, user.id
         )
@@ -193,14 +230,15 @@ class OpenClawService:
         return user.ai_session_key
 
     async def delete_user_session(self, db: AsyncSession, user: User) -> None:
-        """Delete the user's session binding (GDPR account deletion).
+        """Delete the user's session binding and per-user agent (GDPR).
 
-        The old session becomes unreachable. Gateway-side transcript data is
-        removed by operational purge of the OpenClaw state directory during
-        backup/restore cycles (see scripts/ and docs/ARCHITECTURE.md).
+        Removes the agent entry from openclaw.json and deletes the user's
+        workspace and agent state directory, so the old session and its
+        files become unreachable.
         """
         user.ai_session_key = None
         await db.commit()
+        await asyncio.to_thread(self._provisioner.delete_agent, user)
         logger.info("Deleted OpenClaw session binding for user %s", user.id)
 
     # ------------------------------------------------------------------
@@ -223,15 +261,33 @@ class OpenClawService:
         """
         session_key = user.ai_session_key or await self.create_user_session(db, user)
 
+        # Route the request to the user's own OpenClaw agent (own workspace,
+        # agentDir and sessions). Falls back to the default agent when the
+        # state dir is not accessible; the workspace directive still scopes
+        # files to the user's directory.
+        agent_id = await asyncio.to_thread(self._provisioner.ensure_agent, user)
+        model = f"openclaw/{agent_id}" if agent_id else self._settings.openclaw_model
+        workspace = self.user_workspace_dir(user)
+
         # The directive is appended to what the AGENT sees; the user's own
         # text is stored unchanged in memory (the handler saves it separately).
-        # The workspace path is interpolated from settings so the model never
-        # has to guess an absolute path for the MEDIA: line.
+        # The workspace path is interpolated so the model never has to guess
+        # an absolute path for the MEDIA: line.
         agent_text = (
             f"{text}\n\n"
-            f"{MEDIA_ATTACHMENT_DIRECTIVE.format(workspace=self._settings.openclaw_workspace_dir)}\n\n"
-            f"{SAFETY_DIRECTIVE}"
+            f"{WORKSPACE_ISOLATION_DIRECTIVE.format(workspace=workspace)}\n\n"
+            f"{MEDIA_ATTACHMENT_DIRECTIVE.format(workspace=workspace)}\n\n"
+            f"{SAFETY_DIRECTIVE}\n\n"
+            f"{MODEL_DISCLOSURE_DIRECTIVE}"
         )
+        if user.personal_instructions:
+            agent_text += (
+                f"\n\n[Личные инструкции пользователя: {user.personal_instructions}]"
+            )
+        if user.language_code:
+            agent_text += f"\n\n[Язык общения пользователя: {user.language_code}]"
+        if looks_like_reminder_request(text):
+            agent_text += f"\n\n{build_reminder_directive(user.timezone)}"
 
         if images:
             content: object = [{"type": "text", "text": agent_text}]
@@ -243,7 +299,7 @@ class OpenClawService:
             content = agent_text
 
         payload: dict = {
-            "model": self._settings.openclaw_model,
+            "model": model,
             "user": session_key,
             "messages": [{"role": "user", "content": content}],
         }

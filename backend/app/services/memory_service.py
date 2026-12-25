@@ -13,6 +13,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.message import Message
+from app.models.reminder import Reminder
 from app.models.subscription import Subscription, SubscriptionStatus
 from app.models.usage import UsageDaily, UsageRecord
 from app.models.user import User
@@ -69,6 +70,9 @@ class MemoryService:
         daily_deleted = (
             await db.execute(delete(UsageDaily).where(UsageDaily.user_id == user.id))
         ).rowcount or 0
+        reminders_deleted = (
+            await db.execute(delete(Reminder).where(Reminder.user_id == user.id))
+        ).rowcount or 0
 
         await db.execute(
             update(Subscription)
@@ -86,12 +90,18 @@ class MemoryService:
         user.ai_session_gen += 1
         user.personal_instructions = None
         user.username = None
+        user.timezone = "UTC"
+        user.digest_enabled = False
+        user.digest_frequency = "daily"
+        user.digest_hour = 9
+        user.last_digest_at = None
 
         await db.commit()
         return {
             "messages_deleted": messages_deleted,
             "usage_records_deleted": usage_deleted,
             "usage_daily_deleted": daily_deleted,
+            "reminders_deleted": reminders_deleted,
             "session_unbound": True,
             "subscriptions_cancelled": True,
         }

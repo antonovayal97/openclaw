@@ -150,6 +150,9 @@ class SubscriptionService:
             subscription.expires_at = max(
                 _as_utc(subscription.expires_at), now
             ) + timedelta(days=period_days)
+            # New period -> allow fresh pre-expiry and expiry notifications.
+            subscription.expiry_reminder_sent_at = None
+            subscription.expired_notified_at = None
         await db.commit()
         await db.refresh(subscription)
         return subscription

@@ -10,9 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings, get_settings
 from app.database import async_session_factory
+from app.services.digest_service import DigestService
 from app.services.memory_service import MemoryService
 from app.services.openclaw_service import OpenClawService
 from app.services.payment_provider import get_payment_provider
+from app.services.reminder_service import ReminderService
 from app.services.stt_service import SttService
 from app.services.subscription_service import SubscriptionService
 from app.services.usage_service import UsageService
@@ -30,6 +32,8 @@ class BotServices:
     usage: UsageService
     memory: MemoryService
     subscriptions: SubscriptionService
+    reminders: ReminderService
+    digests: DigestService
 
 
 async def build_services(settings: Settings | None = None) -> BotServices:
@@ -60,4 +64,6 @@ async def build_services(settings: Settings | None = None) -> BotServices:
         usage=UsageService(settings, redis=redis),
         memory=MemoryService(),
         subscriptions=SubscriptionService(settings, provider),
+        reminders=ReminderService(),
+        digests=DigestService(settings),
     )

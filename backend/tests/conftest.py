@@ -22,6 +22,11 @@ os.environ["PAYMENT_STUB_SECRET"] = "stub-secret"
 os.environ["ENVIRONMENT"] = "development"
 os.environ["BOT_RATE_LIMIT_PER_MINUTE"] = "100"
 os.environ["OPENCLAW_GATEWAY_URL"] = "http://127.0.0.1:1"  # unreachable on purpose
+# Keep OpenClaw state/workspace inside the temp dir so tests never touch the
+# host's ~/.openclaw and per-user agent provisioning is isolated per run.
+os.environ["OPENCLAW_STATE_DIR"] = f"{_TMP_DIR}/openclaw"
+os.environ["OPENCLAW_CONFIG_PATH"] = f"{_TMP_DIR}/openclaw/openclaw.json"
+os.environ["OPENCLAW_WORKSPACE_DIR"] = f"{_TMP_DIR}/openclaw/workspace"
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -100,9 +105,9 @@ async def admin_client(client):
     return client
 
 
-async def make_mock_service(handler):
+async def make_mock_service(handler, settings=None):
     """An OpenClawService whose HTTP client is an httpx MockTransport."""
-    settings = get_settings()
+    settings = settings or get_settings()
     service = OpenClawService(settings)
     await service.aclose()
     service._client = httpx.AsyncClient(

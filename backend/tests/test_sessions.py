@@ -97,6 +97,29 @@ async def test_send_message_appends_safety_directive(db, user):
     await service.aclose()
 
 
+async def test_send_message_appends_model_disclosure_directive(db, user):
+    # The agent must not reveal which model/provider powers it: every request
+    # carries the identity directive so «какая ты модель?» gets a generic
+    # answer instead of the upstream stack (openrouter/deepseek/...).
+    captured = {}
+
+    def handler(request):
+        captured["body"] = json.loads(request.content)
+        return _ok_response()
+
+    service = await make_mock_service(handler)
+    await service.create_user_session(db, user)
+
+    result = await service.send_message(db, user, "какая ты модель?")
+
+    assert result.ok
+    sent = captured["body"]["messages"][0]["content"]
+    assert "модел" in sent.lower()
+    assert "провайдер" in sent.lower()
+    assert "ClawSaaS" in sent
+    await service.aclose()
+
+
 async def test_sessions_are_isolated_between_users(db):
     from app.models import User
 

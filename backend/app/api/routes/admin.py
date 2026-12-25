@@ -24,6 +24,7 @@ from app.models import (
     AdminUser,
     Payment,
     Plan,
+    Reminder,
     Subscription,
     SubscriptionStatus,
     SystemSetting,
@@ -58,6 +59,8 @@ class SettingsUpdate(BaseModel):
     system_instructions: str | None = Field(default=None, max_length=8000)
     support_email: str | None = Field(default=None, max_length=254)
     service_name: str | None = Field(default=None, max_length=128)
+    digest_enabled: bool | None = None
+    subscription_reminder_days: int | None = Field(default=None, ge=0, le=30)
 
 
 class PlanUpdate(BaseModel):
@@ -505,6 +508,35 @@ async def list_payments(
                 "created_at": p.created_at.isoformat(),
             }
             for p in rows
+        ]
+    }
+
+
+@router.get("/reminders")
+async def list_reminders(
+    status: str = "",
+    limit: int = 200,
+    admin: AdminUser = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = select(Reminder).order_by(Reminder.due_at.desc()).limit(
+        max(1, min(limit, 500))
+    )
+    if status:
+        stmt = stmt.where(Reminder.status == status)
+    rows = (await db.execute(stmt)).scalars().all()
+    return {
+        "reminders": [
+            {
+                "id": str(r.id),
+                "telegram_id": r.user.telegram_id if r.user else None,
+                "text": r.text,
+                "due_at": r.due_at.isoformat() if r.due_at else None,
+                "status": r.status,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+                "sent_at": r.sent_at.isoformat() if r.sent_at else None,
+            }
+            for r in rows
         ]
     }
 

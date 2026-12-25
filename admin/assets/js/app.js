@@ -102,6 +102,7 @@ const tabLoaders = {
   users: () => loadUsers(),
   subscriptions: loadSubscriptions,
   payments: loadPayments,
+  reminders: loadReminders,
   system: loadSystem,
   settings: loadSettings,
 };
@@ -245,6 +246,33 @@ async function loadPayments() {
 }
 
 // ---------------------------------------------------------------------
+// Reminders
+// ---------------------------------------------------------------------
+
+async function loadReminders() {
+  const status = document.getElementById("reminders-filter").value;
+  const data = await api(
+    "/reminders" + (status ? "?status=" + encodeURIComponent(status) : "")
+  );
+  const tbody = document.querySelector("#reminders-table tbody");
+  tbody.innerHTML = data.reminders
+    .map(
+      (r) => `<tr>
+        <td>${esc(r.telegram_id == null ? "—" : r.telegram_id)}</td>
+        <td>${esc(r.text)}</td>
+        <td>${esc(fmtDate(r.due_at))}</td>
+        <td>${esc(r.status)}</td>
+        <td>${esc(fmtDate(r.sent_at))}</td>
+      </tr>`
+    )
+    .join("");
+}
+
+document
+  .getElementById("reminders-filter")
+  .addEventListener("change", loadReminders);
+
+// ---------------------------------------------------------------------
 // System
 // ---------------------------------------------------------------------
 
@@ -327,6 +355,10 @@ async function loadSettings() {
   document.getElementById("set-support-email").value = settings.support_email || "";
   document.getElementById("set-service-name").value = settings.service_name || "";
   document.getElementById("set-instructions").value = settings.system_instructions || "";
+  document.getElementById("set-digest-enabled").checked =
+    (settings.digest_enabled || "true").toLowerCase() !== "false";
+  document.getElementById("set-sub-reminder-days").value =
+    settings.subscription_reminder_days || "3";
 }
 
 document.getElementById("settings-form").addEventListener("submit", async (event) => {
@@ -340,6 +372,11 @@ document.getElementById("settings-form").addEventListener("submit", async (event
         support_email: document.getElementById("set-support-email").value || null,
         service_name: document.getElementById("set-service-name").value || null,
         system_instructions: document.getElementById("set-instructions").value || null,
+        digest_enabled: document.getElementById("set-digest-enabled").checked,
+        subscription_reminder_days: parseInt(
+          document.getElementById("set-sub-reminder-days").value,
+          10
+        ),
       }),
     });
     msg.textContent = "Сохранено ✓";

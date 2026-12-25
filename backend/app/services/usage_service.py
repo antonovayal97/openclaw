@@ -167,6 +167,18 @@ class UsageService:
         )
         return int(row.scalar() or 0)
 
+    async def requests_since(
+        self, db: AsyncSession, user_id, since: datetime
+    ) -> int:
+        """Count requests recorded at or after ``since`` (used by digests)."""
+        row = await db.execute(
+            select(func.count(UsageRecord.id)).where(
+                UsageRecord.user_id == user_id,
+                UsageRecord.created_at >= since,
+            )
+        )
+        return int(row.scalar() or 0)
+
     async def check_limits(self, db: AsyncSession, user: User, plan: Plan) -> LimitCheck:
         month = await self.month_requests(db, user.id)
         if month >= plan.requests_per_month:
