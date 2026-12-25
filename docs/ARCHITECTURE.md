@@ -86,10 +86,12 @@ openclaw gateway status
   общий default-агент не используется, потому что его workspace общий для всех
   пользователей. Default-агент применяется только при явном
   `OPENCLAW_PER_USER_AGENTS=false`.
-- **UID/GID контейнеров.** Backend/bot запускаются с UID/GID хостового
-  пользователя `clawsaas` (`CLAWSAAS_UID`/`CLAWSAAS_GID` в `.env`), которому
-  принадлежит `OPENCLAW_STATE_DIR`; иначе backend не может писать
-  `openclaw.json` и создавать `workspace/users/<uuid>`.
+- **UID/GID и state dir контейнеров.** Backend и bot запускаются с UID/GID
+  хостового пользователя `clawsaas` (`CLAWSAAS_UID`/`CLAWSAAS_GID` в `.env`),
+  которому принадлежит `OPENCLAW_STATE_DIR`, и оба монтируют его read-write:
+  `ensure_agent` вызывается из процесса бота на каждом сообщении, поэтому без
+  доступа к `openclaw.json` провижининг падает (и запрос отклоняется
+  fail-closed).
 - **Seed workspace.** `AGENTS.md` из default-workspace копируется в каждый
   per-user workspace (и обновляется при изменении), чтобы агент видел контракт
   доставки и правила безопасности.

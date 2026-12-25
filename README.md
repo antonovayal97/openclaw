@@ -471,11 +471,11 @@ clawsaas/
 7. **Изоляция пользователей.** Backend создаёт на каждого пользователя
    отдельного OpenClaw-агента (`u<uuid>`) со своим workspace
    (`workspace/users/<uuid>/`), `agentDir` и сессиями; запросы идут через
-   `model: "openclaw/u<uuid>"`. Для этого контейнер backend монтирует
-   `OPENCLAW_STATE_DIR` (read-write) и пишет `agents.entries` в `openclaw.json`
+   `model: "openclaw/u<uuid>"`. Для этого контейнеры backend и bot монтируют
+   `OPENCLAW_STATE_DIR` (read-write) и пишут `agents.entries` в `openclaw.json`
    (Gateway применяет hot-reload). Контейнеры backend/bot запускаются с
    UID/GID хостового пользователя `clawsaas` (`CLAWSAAS_UID`/`CLAWSAAS_GID` в
-   `.env`), иначе backend не сможет писать в state dir. Если per-user агент
+   `.env`), иначе backend/bot не смогут писать в state dir. Если per-user агент
    создать не удалось, запрос отклоняется (fail-closed) — общий default-агент
    не используется, потому что его workspace общий для всех. Workspace
    OpenClaw — не жёсткая песочница: для жёсткой границы включите
@@ -488,7 +488,7 @@ clawsaas/
 |---|---|
 | Бот не отвечает | `sudo ./manage.sh logs bot`; проверьте `TELEGRAM_BOT_TOKEN` |
 | Напоминания/дайджесты не приходят | `sudo ./manage.sh logs bot`: проверьте `SCHEDULER_ENABLED=true` и тик планировщика; `/timezone` и `/digest` у пользователя; миграцию `0006_expired_notified` (`alembic current`) |
-| Сгенерированная картинка/файл не пришёл | `sudo ./manage.sh logs bot`: ищите `Skipping agent file reference` или `workspace ... is not present`; проверьте, что workspace OpenClaw смонтирован в контейнер бота (`OPENCLAW_WORKSPACE_DIR` в `.env` + volume в `docker-compose.yml`), что агент сохранил файл туда и дал на него ссылку в ответе (`MEDIA:file://...`), и что `AGENTS.md` лежит в workspace агента — установщик копирует его из `openclaw/`, без него агент не знает контракт доставки |
+| Сгенерированная картинка/файл не пришёл | `sudo ./manage.sh logs bot`: ищите `Skipping agent file reference` или `workspace ... is not present`; проверьте, что state dir OpenClaw смонтирован в контейнер бота (`OPENCLAW_STATE_DIR` в `.env` + volume в `docker-compose.yml`; workspace лежит внутри него), что агент сохранил файл туда и дал на него ссылку в ответе (`MEDIA:file://...`), и что `AGENTS.md` лежит в workspace агента — установщик копирует его из `openclaw/`, без него агент не знает контракт доставки |
 | Агент пишет «Готово — картинка …», а вложения нет | Быстрый фикс: `sudo ./scripts/fix-image-gen.sh` — сеет новый `AGENTS.md` в workspace агента, добавляет `mediaModels.image` в `openclaw.json` (с бэкапами) и перезапускает gateway. Требует свежий код на сервере (скрипт сам проверяет и скажет). Проверка: `sudo -u clawsaas bash -lc 'export PATH="$HOME/.npm-global/bin:$PATH"; openclaw infer image providers'` — openrouter должен быть configured; healthcheck (`./manage.sh status`) предупреждает, если что-то из этого отсутствует |
 | `openclaw gateway` не поднят | `sudo -u clawsaas openclaw gateway status`; `openclaw doctor` |
 | 503 `agent_database_starting` | Нормально сразу после старта Gateway; ретраит автоматически |
@@ -496,7 +496,7 @@ clawsaas/
 | Сертификат не выдан | Проверьте DNS; `certbot certonly --standalone -d DOMAIN -m EMAIL --agree-tos --non-interactive` |
 | Восстановление | `sudo ./manage.sh restore` |
 | Агент удалил/повредил файлы workspace | `sudo ./manage.sh restore <timestamp>` — восстановит БД, конфиги и недостающие файлы workspace из `workspace.tar.gz` (существующие файлы не перезаписываются). Проверьте, что ежедневный бэкап включён: `/etc/cron.d/clawsaas-backup` |
-| Пользователь видит файлы другого пользователя / `isolation_unavailable` | `sudo ./manage.sh logs backend`: ищите `Per-user agent provisioning failed`. Проверьте, что контейнер backend может писать в `OPENCLAW_STATE_DIR` (UID/GID совпадает с хостовым `clawsaas`): `sudo ./manage.sh update` пересоберёт образ и синхронизирует `CLAWSAAS_UID`/`CLAWSAAS_GID` в `.env`; `./manage.sh status` покажет `backend can write OpenClaw state`. Убедитесь, что `OPENCLAW_PER_USER_AGENTS=true` и `openclaw.json` доступен контейнеру. Файлы, созданные до включения изоляции, остаются в общем `workspace/` — перенесите их в `workspace/users/<uuid>/` вручную |
+| Пользователь видит файлы другого пользователя / `isolation_unavailable` | `sudo ./manage.sh logs bot` (и `backend`): ищите `Per-user agent provisioning failed`. Проверьте, что контейнеры backend и bot могут писать в `OPENCLAW_STATE_DIR` (UID/GID совпадает с хостовым `clawsaas`, state dir смонтирован в оба контейнера): `sudo ./manage.sh update` пересоберёт образ и синхронизирует `CLAWSAAS_UID`/`CLAWSAAS_GID` в `.env`; `./manage.sh status` покажет `backend/bot can write OpenClaw state`. Убедитесь, что `OPENCLAW_PER_USER_AGENTS=true` и `openclaw.json` доступен контейнерам. Файлы, созданные до включения изоляции, остаются в общем `workspace/` — перенесите их в `workspace/users/<uuid>/` вручную |
 
 ---
 

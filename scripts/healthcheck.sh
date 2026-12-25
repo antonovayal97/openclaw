@@ -39,17 +39,23 @@ check "backend /api/health (full)" curl -fsS --max-time 10 http://127.0.0.1:8000
 # OpenClaw service (as app user)
 check "openclaw gateway status" sudo -u clawsaas bash -lc 'export PATH="$HOME/.npm-global/bin:$PATH"; openclaw gateway status'
 
-# Per-user agent isolation: the backend container must be able to write the
-# OpenClaw config/state dir (container UID/GID must match the host app user).
-check "backend can write OpenClaw state (per-user agents)" \
-  docker compose exec -T backend python -c "import os; from app.config import get_settings; s=get_settings(); assert os.access(s.openclaw_config_file, os.W_OK) and os.access(s.openclaw_state_dir, os.W_OK)"
+# Per-user agent isolation: both backend and bot provision per-user agents
+# (the bot calls ensure_agent on each message), so both containers must be
+# able to write the OpenClaw config/state dir (container UID/GID must match
+# the host app user).
+for svc in backend bot; do
+  check "$svc can write OpenClaw state (per-user agents)" \
+    docker compose exec -T "$svc" python -c "import os; from app.config import get_settings; s=get_settings(); assert os.access(s.openclaw_config_file, os.W_OK) and os.access(s.openclaw_state_dir, os.W_OK)"
+done
 HOST_UID="$(id -u clawsaas 2>/dev/null || true)"
-CONTAINER_UID="$(docker compose exec -T backend id -u 2>/dev/null || true)"
-if [[ -n "$HOST_UID" && "$HOST_UID" == "$CONTAINER_UID" ]]; then
-  printf '  [OK]   container UID matches host clawsaas (%s)\n' "$HOST_UID"
-else
-  printf '  [WARN] container UID (%s) != host clawsaas UID (%s) — per-user agent provisioning may fail; run sudo ./manage.sh update\n' "$CONTAINER_UID" "$HOST_UID"
-fi
+for svc in backend bot; do
+  CONTAINER_UID="$(docker compose exec -T "$svc" id -u 2>/dev/null || true)"
+  if [[ -n "$HOST_UID" && "$HOST_UID" == "$CONTAINER_UID" ]]; then
+    printf '  [OK]   %s container UID matches host clawsaas (%s)\n' "$svc" "$HOST_UID"
+  else
+    printf '  [WARN] %s container UID (%s) != host clawsaas UID (%s) — per-user agent provisioning may fail; run sudo ./manage.sh update\n' "$svc" "$CONTAINER_UID" "$HOST_UID"
+  fi
+done
 
 # Image generation stack (advisory): without the workspace instructions and
 # the mediaModels config, generated images cannot reach users. Fix with

@@ -75,16 +75,19 @@ services:
     build: ./backend
     image: clawsaas-backend:latest
     network_mode: host
-    # Same UID/GID as the backend so the read-only workspace mount is readable.
+    # Same UID/GID as the backend so the OpenClaw state dir is writable.
     user: "${CLAWSAAS_UID:-1000}:${CLAWSAAS_GID:-1000}"
     command: python -m app.bot.main
     env_file: .env
-    # Read-only access to the OpenClaw agent workspace so generated media
-    # referenced in replies (file:// links) can be delivered to users.
+    # Read-write access to the OpenClaw state dir: the bot process itself
+    # provisions the user's agent on the first message (ensure_agent writes
+    # openclaw.json and creates workspace/users/<uuid>), so it needs the same
+    # read-write state dir as the backend. The workspace inside it is what
+    # file delivery reads from (generated media referenced via file:// links).
     # Mounted at the SAME path it has on the host; override with
-    # OPENCLAW_WORKSPACE_DIR in .env if the agent workspace lives elsewhere.
+    # OPENCLAW_STATE_DIR in .env if the state dir lives elsewhere.
     volumes:
-      - ${OPENCLAW_WORKSPACE_DIR:-/home/clawsaas/.openclaw/workspace}:${OPENCLAW_WORKSPACE_DIR:-/home/clawsaas/.openclaw/workspace}:ro
+      - ${OPENCLAW_STATE_DIR:-/home/clawsaas/.openclaw}:${OPENCLAW_STATE_DIR:-/home/clawsaas/.openclaw}
     restart: unless-stopped
     depends_on:
       backend:
