@@ -150,6 +150,7 @@ async def test_send_message_targets_user_agent_and_workspace(db, tmp_path):
 
 async def test_send_message_includes_personal_instructions(db, tmp_path):
     settings = _settings(tmp_path)
+    _write_config(Path(settings.openclaw_config_file), {"agents": {"defaults": {}}})
     captured = {}
 
     def handler(request):
@@ -174,6 +175,76 @@ async def test_send_message_includes_personal_instructions(db, tmp_path):
     assert "отвечай кратко" in sent
     assert "ru" in sent
     await service.aclose()
+
+
+async def test_send_message_fails_closed_when_provisioning_fails(db, tmp_path):
+    settings = _settings(tmp_path)
+    # No openclaw.json -> ensure_agent returns None. The shared default agent
+    # must NOT be used: its workspace contains every user's files.
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return _ok_response()
+
+    service = await make_mock_service(handler, settings=settings)
+    user = User(telegram_id=next_telegram_id(), username="fail-closed")
+    db.add(user)
+    await db.commit()
+    await service.create_user_session(db, user)
+
+    result = await service.send_message(db, user, "привет")
+
+    assert not result.ok
+    assert result.error_code == "isolation_unavailable"
+    assert calls == []
+    await service.aclose()
+
+
+async def test_send_message_uses_default_agent_when_per_user_disabled(db, tmp_path):
+    settings = _settings(tmp_path).model_copy(
+        update={"openclaw_per_user_agents": False}
+    )
+    captured = {}
+
+    def handler(request):
+        captured["body"] = json.loads(request.content)
+        return _ok_response()
+
+    service = await make_mock_service(handler, settings=settings)
+    user = User(telegram_id=next_telegram_id(), username="single-tenant")
+    db.add(user)
+    await db.commit()
+    await service.create_user_session(db, user)
+
+    result = await service.send_message(db, user, "привет")
+
+    assert result.ok
+    assert captured["body"]["model"] == settings.openclaw_model
+    await service.aclose()
+
+
+async def test_provisioner_seeds_agents_md(db, tmp_path):
+    settings = _settings(tmp_path)
+    config_path = Path(settings.openclaw_config_file)
+    _write_config(config_path, {"agents": {"defaults": {}}})
+    seed_dir = Path(settings.openclaw_workspace_dir)
+    seed_dir.mkdir(parents=True, exist_ok=True)
+    seed = seed_dir / "AGENTS.md"
+    seed.write_text("v1 contract", encoding="utf-8")
+    provisioner = AgentProvisioner(settings)
+    user = User(telegram_id=next_telegram_id(), username="seed")
+    db.add(user)
+    await db.commit()
+
+    assert provisioner.ensure_agent(user) == provisioner.agent_id(user)
+    target = provisioner.workspace_dir(user) / "AGENTS.md"
+    assert target.read_text(encoding="utf-8") == "v1 contract"
+
+    # A repo update is reconciled on the next ensure_agent call.
+    seed.write_text("v2 contract", encoding="utf-8")
+    assert provisioner.ensure_agent(user) == provisioner.agent_id(user)
+    assert target.read_text(encoding="utf-8") == "v2 contract"
 
 
 async def test_delivery_does_not_cross_user_workspaces(tmp_path):

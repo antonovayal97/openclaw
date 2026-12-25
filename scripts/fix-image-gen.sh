@@ -60,6 +60,28 @@ for seed_file in "$REPO_OPENCLAW_DIR"/*; do
   log "Workspace $seed_name updated (previous version backed up)."
 done
 
+# 1b. Per-user workspaces ------------------------------------------------------
+# Each user's agent has its own workspace under workspace/users/<uuid>. Refresh
+# the same seed there so existing users get the updated delivery/safety rules.
+if [[ -d "$OPENCLAW_WORKSPACE/users" ]]; then
+  for user_ws in "$OPENCLAW_WORKSPACE"/users/*; do
+    [[ -d "$user_ws" ]] || continue
+    for seed_file in "$REPO_OPENCLAW_DIR"/*; do
+      [[ -f "$seed_file" ]] || continue
+      seed_name="$(basename "$seed_file")"
+      seed_target="$user_ws/$seed_name"
+      if [[ -f "$seed_target" ]] && cmp -s "$seed_file" "$seed_target"; then
+        continue
+      fi
+      if [[ -f "$seed_target" ]]; then
+        cp "$seed_target" "$seed_target.bak.$(date +%s)"
+      fi
+      install -o "$APP_USER" -g "$APP_USER" -m 644 "$seed_file" "$seed_target"
+      log "Updated per-user workspace $seed_name: $user_ws"
+    done
+  done
+fi
+
 # 2. Image generation config -------------------------------------------------
 if grep -q mediaModels "$OPENCLAW_CONFIG"; then
   log "openclaw.json already has mediaModels — skipping."

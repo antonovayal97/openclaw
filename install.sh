@@ -136,6 +136,11 @@ if ! id "$APP_USER" >/dev/null 2>&1; then
 else
   log "User $APP_USER already exists."
 fi
+# Host UID/GID: the backend/bot containers run as this user so the bind-mounted
+# OpenClaw state dir (owned by $APP_USER) is writable and per-user agent
+# provisioning succeeds. Without it the backend cannot write openclaw.json.
+APP_UID="$(id -u "$APP_USER")"
+APP_GID="$(id -g "$APP_USER")"
 # Lingering: required for the OpenClaw systemd user service to run at boot.
 loginctl enable-linger "$APP_USER"
 
@@ -227,6 +232,9 @@ OPENCLAW_STATE_DIR=/home/${APP_USER}/.openclaw
 OPENCLAW_CONFIG_PATH=/home/${APP_USER}/.openclaw/openclaw.json
 OPENCLAW_WORKSPACE_DIR=/home/${APP_USER}/.openclaw/workspace
 OPENCLAW_PER_USER_AGENTS=true
+# Host UID/GID for the backend/bot containers (owner of OPENCLAW_STATE_DIR).
+CLAWSAAS_UID=${APP_UID}
+CLAWSAAS_GID=${APP_GID}
 # Per-agent OpenClaw sandbox (requires Docker access for the clawsaas user and
 # the openclaw-sandbox:trixie-slim image; see README «Изоляция пользователей»).
 OPENCLAW_AGENT_SANDBOX=false
@@ -259,6 +267,22 @@ PROJECT_NAME=${PROJECT_NAME}
 EOF
   chmod 600 "$ENV_FILE"
   log ".env created with generated secrets (mode 600)."
+fi
+
+# Keep the container UID/GID aligned with the host app user (idempotent; also
+# repairs existing .env files created before this setting existed).
+if grep -q '^CLAWSAAS_UID=' "$ENV_FILE"; then
+  sed -i \
+    -e "s|^CLAWSAAS_UID=.*|CLAWSAAS_UID=${APP_UID}|" \
+    -e "s|^CLAWSAAS_GID=.*|CLAWSAAS_GID=${APP_GID}|" \
+    "$ENV_FILE"
+else
+  {
+    echo ""
+    echo "# Host UID/GID for the backend/bot containers (owner of OPENCLAW_STATE_DIR)"
+    echo "CLAWSAAS_UID=${APP_UID}"
+    echo "CLAWSAAS_GID=${APP_GID}"
+  } >> "$ENV_FILE"
 fi
 
 # ======================================================================

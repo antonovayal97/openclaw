@@ -7,6 +7,7 @@ import json
 import httpx
 
 from app.config import get_settings
+from app.services.agent_provisioner import AgentProvisioner
 from app.services.openclaw_service import OpenClawService
 from tests.conftest import make_mock_service
 from tests.helpers import next_telegram_id
@@ -42,7 +43,8 @@ async def test_send_message_uses_server_session_key(db, user):
 
     assert result.ok and result.text == "ответ"
     assert captured["body"]["user"] == key
-    assert captured["body"]["model"] == "openclaw/default"
+    agent_id = AgentProvisioner(get_settings()).agent_id(user)
+    assert captured["body"]["model"] == f"openclaw/{agent_id}"
     assert captured["auth"] is not None and captured["auth"].startswith("Bearer ")
     await service.aclose()
 

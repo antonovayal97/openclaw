@@ -8,8 +8,8 @@ requests to it via ``model: "openclaw/<agentId>"``.
 The provisioner edits ``openclaw.json`` (the Gateway hot-reloads ``agents``
 live) under an exclusive file lock and writes atomically. If the config is
 not accessible (for example the state dir is not mounted into the backend
-container), it returns ``None`` and the caller falls back to the default
-agent while still scoping the user's workspace directory.
+container or its UID does not match the container user), it returns ``None``
+and the caller fails closed instead of using the shared default agent.
 """
 
 from __future__ import annotations
@@ -47,6 +47,12 @@ def _dumps(data: dict) -> str:
 class AgentProvisioner:
     """Creates and removes the per-user OpenClaw agent configuration."""
 
+    # Workspace seed files shipped by ClawSaaS (install.sh copies them into the
+    # default workspace). Per-user agents get their own empty workspace, so the
+    # same seed must be copied there or the agent never sees the delivery and
+    # data-safety contract.
+    SEED_FILES = ("AGENTS.md",)
+
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
 
@@ -83,8 +89,9 @@ class AgentProvisioner:
         """Ensure the user's agent exists in openclaw.json.
 
         Returns the agent id, or ``None`` when per-user agents are disabled
-        or the config cannot be updated (the caller then uses the default
-        agent). Idempotent.
+        or the config cannot be updated. When per-user agents are enabled the
+        caller fails closed on ``None`` (the default agent's workspace is
+        shared). Idempotent.
         """
         if not self._settings.openclaw_per_user_agents:
             return None
@@ -92,7 +99,8 @@ class AgentProvisioner:
         config_path = self._config_path()
         if not config_path.is_file():
             logger.warning(
-                "OpenClaw config %s not found; using the default agent for user %s",
+                "OpenClaw config %s not found; cannot provision per-user agent "
+                "for user %s",
                 config_path,
                 user.id,
             )
@@ -102,6 +110,7 @@ class AgentProvisioner:
         except OSError as exc:
             logger.warning("Cannot create workspace for user %s: %s", user.id, exc)
             return None
+        self._seed_workspace(user)
         try:
             with self._locked():
                 config = self._read(config_path)
@@ -149,6 +158,35 @@ class AgentProvisioner:
                 exc,
             )
             return None
+
+    def _seed_workspace(self, user: User) -> None:
+        """Copy ClawSaaS seed files into the user's private workspace.
+
+        The seed is read from the default workspace (install.sh puts
+        ``AGENTS.md`` there). Existing per-user workspaces are reconciled too,
+        so a repo update reaches users provisioned earlier. Best-effort: a
+        missing seed is not fatal.
+        """
+        source_dir = Path(self._settings.openclaw_workspace_dir)
+        target_dir = self.workspace_dir(user)
+        for name in self.SEED_FILES:
+            source = source_dir / name
+            target = target_dir / name
+            if not source.is_file():
+                continue
+            try:
+                content = source.read_bytes()
+                if target.is_file() and target.read_bytes() == content:
+                    continue
+                target.write_bytes(content)
+                os.chmod(target, 0o644)
+            except OSError as exc:
+                logger.warning(
+                    "Failed to seed %s into workspace for user %s: %s",
+                    name,
+                    user.id,
+                    exc,
+                )
 
     def delete_agent(self, user: User) -> bool:
         """Remove the user's agent entry and its workspace/state (GDPR)."""

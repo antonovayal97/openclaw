@@ -56,8 +56,11 @@ graph TD
   `agentDir` и хранилищем сессий; запросы маршрутизируются через
   `model: "openclaw/u<uuid>"`. Ключ сессии выводится только сервером из
   внутреннего user ID (`clawsaas-u<uuid>-g<gen>`), пользовательский ввод в него
-  не попадает. Доставка файлов ограничена каталогом пользователя. Сброс =
-  ротация ключа; удаление аккаунта удаляет агента, workspace и состояние.
+  не попадает. Доставка файлов ограничена каталогом пользователя. Если
+  per-user агент не удалось создать, запрос **отклоняется** (fail-closed):
+  общий default-агент не используется, иначе один пользователь увидел бы файлы
+  другого. Сброс = ротация ключа; удаление аккаунта удаляет агента, workspace и
+  состояние.
 - **Gateway только на loopback.** OpenClaw Gateway слушает `127.0.0.1:18789` и
   никогда не публикуется. Токен Gateway — секрет уровня operator, хранится
   только в server-side `.env` (mode 600).
@@ -152,7 +155,9 @@ sudo ./manage.sh uninstall           # удаление (требует UNINSTAL
 | `TELEGRAM_BOT_TOKEN` | Токен бота от @BotFather |
 | `OPENCLAW_GATEWAY_URL` | `http://127.0.0.1:18789` — никогда не менять на публичный адрес |
 | `OPENCLAW_GATEWAY_TOKEN` | Токен Gateway (секрет уровня operator) |
-| `OPENCLAW_MODEL` | Agent target (`openclaw/default`) |
+| `OPENCLAW_MODEL` | Agent target для single-tenant режима (`openclaw/default`); при `OPENCLAW_PER_USER_AGENTS=true` не используется |
+| `OPENCLAW_PER_USER_AGENTS` | `true` — отдельный агент и workspace на пользователя; при сбое провижининга запрос отклоняется (fail-closed) |
+| `CLAWSAAS_UID` / `CLAWSAAS_GID` | UID/GID хостового пользователя `clawsaas` для контейнеров backend/bot (владелец `OPENCLAW_STATE_DIR`); заполняется установщиком |
 | `SECRET_KEY` | Подпись сессий админ-панели |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | Начальный админ (создаётся при первом старте) |
 | `PAYMENT_PROVIDER` | `stub` — заглушка; см. раздел [Платежи](#платежи) |
@@ -332,7 +337,11 @@ Stub-страница оплаты (`backend/app/api/routes/pay.py`): `GET /pay/
   пользователя (`agents.entries.u<uuid>`), серверные ключи сессий,
   reserved-неймспейсы исключены; `tools.agentToAgent.enabled=false` и
   `tools.sessions.visibility="self"`; доставка файлов только из каталога
-  пользователя. Тесты: `test_sessions.py`, `test_isolation.py`.
+  пользователя. При сбое провижининга запрос отклоняется (fail-closed), общий
+  default-агент не используется. Контейнеры backend/bot запускаются с UID/GID
+  хостового пользователя `clawsaas` (`CLAWSAAS_UID`/`CLAWSAAS_GID`), чтобы
+  backend мог писать в `openclaw.json` и создавать `workspace/users/<uuid>`.
+  Тесты: `test_sessions.py`, `test_isolation.py`.
 - Защита данных агента: `AGENTS.md` в workspace и `SAFETY_DIRECTIVE` в каждом
   запросе запрещают разрушительные команды (`rm -rf`, `git clean` и т.п.) без
   явного подтверждения и защищают `.git/`, `memory/`, `.openclaw/`, конфиги и
@@ -370,7 +379,7 @@ pip install -r requirements.txt
 pytest tests/ -v
 ```
 
-192 теста: регистрация, авторизация, CSRF, подписки, webhook-подпись и
+195 тестов: регистрация, авторизация, CSRF, подписки, webhook-подпись и
 идемпотентность, stub-страница оплаты и webhook-активация, защита от подмены
 тарифа, лимиты, rate limiting, изоляция сессий и данных, директивы
 безопасности/вложений, ошибки OpenClaw (409/503/timeout/unreachable),
@@ -464,11 +473,14 @@ clawsaas/
    (`workspace/users/<uuid>/`), `agentDir` и сессиями; запросы идут через
    `model: "openclaw/u<uuid>"`. Для этого контейнер backend монтирует
    `OPENCLAW_STATE_DIR` (read-write) и пишет `agents.entries` в `openclaw.json`
-   (Gateway применяет hot-reload). Если state dir недоступен, backend
-   откатывается на default-агента, но по-прежнему ограничивает доставку
-   файлов каталогом пользователя. Workspace OpenClaw — не жёсткая песочница:
-   для жёсткой границы включите `OPENCLAW_AGENT_SANDBOX=true` (требует
-   настроенного sandbox-backend OpenClaw) или отдельные Gateway.
+   (Gateway применяет hot-reload). Контейнеры backend/bot запускаются с
+   UID/GID хостового пользователя `clawsaas` (`CLAWSAAS_UID`/`CLAWSAAS_GID` в
+   `.env`), иначе backend не сможет писать в state dir. Если per-user агент
+   создать не удалось, запрос отклоняется (fail-closed) — общий default-агент
+   не используется, потому что его workspace общий для всех. Workspace
+   OpenClaw — не жёсткая песочница: для жёсткой границы включите
+   `OPENCLAW_AGENT_SANDBOX=true` (требует настроенного sandbox-backend
+   OpenClaw) или отдельные Gateway.
 
 ## Устранение неполадок
 
@@ -484,11 +496,12 @@ clawsaas/
 | Сертификат не выдан | Проверьте DNS; `certbot certonly --standalone -d DOMAIN -m EMAIL --agree-tos --non-interactive` |
 | Восстановление | `sudo ./manage.sh restore` |
 | Агент удалил/повредил файлы workspace | `sudo ./manage.sh restore <timestamp>` — восстановит БД, конфиги и недостающие файлы workspace из `workspace.tar.gz` (существующие файлы не перезаписываются). Проверьте, что ежедневный бэкап включён: `/etc/cron.d/clawsaas-backup` |
+| Пользователь видит файлы другого пользователя / `isolation_unavailable` | `sudo ./manage.sh logs backend`: ищите `Per-user agent provisioning failed`. Проверьте, что контейнер backend может писать в `OPENCLAW_STATE_DIR` (UID/GID совпадает с хостовым `clawsaas`): `sudo ./manage.sh update` пересоберёт образ и синхронизирует `CLAWSAAS_UID`/`CLAWSAAS_GID` в `.env`; `./manage.sh status` покажет `backend can write OpenClaw state`. Убедитесь, что `OPENCLAW_PER_USER_AGENTS=true` и `openclaw.json` доступен контейнеру. Файлы, созданные до включения изоляции, остаются в общем `workspace/` — перенесите их в `workspace/users/<uuid>/` вручную |
 
 ---
 
 **Готовность:** установка на чистый VPS → бот отвечает → регистрация →
 изолированная AI-сессия → OpenClaw обрабатывает сообщения → лимиты →
-админ-панель → backup/restore (включая workspace) → 192 теста проходит.
+админ-панель → backup/restore (включая workspace) → 195 тестов проходят.
 Активация подписок после подключения реального платёжного провайдера
 (раздел [Платежи](#платежи)).

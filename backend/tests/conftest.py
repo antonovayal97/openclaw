@@ -27,6 +27,12 @@ os.environ["OPENCLAW_GATEWAY_URL"] = "http://127.0.0.1:1"  # unreachable on purp
 os.environ["OPENCLAW_STATE_DIR"] = f"{_TMP_DIR}/openclaw"
 os.environ["OPENCLAW_CONFIG_PATH"] = f"{_TMP_DIR}/openclaw/openclaw.json"
 os.environ["OPENCLAW_WORKSPACE_DIR"] = f"{_TMP_DIR}/openclaw/workspace"
+# A minimal OpenClaw config so per-user agent provisioning succeeds by default
+# (the service fails closed when per-user agents are enabled but cannot be
+# provisioned). Tests that exercise provisioning failure override the path.
+os.makedirs(f"{_TMP_DIR}/openclaw", exist_ok=True)
+with open(f"{_TMP_DIR}/openclaw/openclaw.json", "w", encoding="utf-8") as _fh:
+    _fh.write('{"agents": {"defaults": {}}}\n')
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 

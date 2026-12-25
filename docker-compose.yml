@@ -46,6 +46,11 @@ services:
     build: ./backend
     image: clawsaas-backend:latest
     network_mode: host
+    # Run as the host application user that owns OPENCLAW_STATE_DIR. The
+    # backend writes openclaw.json and creates workspace/users/<uuid> there;
+    # a UID mismatch makes provisioning fail (and the service then refuses to
+    # fall back to the shared default agent).
+    user: "${CLAWSAAS_UID:-1000}:${CLAWSAAS_GID:-1000}"
     command: uvicorn app.main:app --host 127.0.0.1 --port 8000
     env_file: .env
     # Read-write access to the OpenClaw state dir: the backend provisions one
@@ -70,6 +75,8 @@ services:
     build: ./backend
     image: clawsaas-backend:latest
     network_mode: host
+    # Same UID/GID as the backend so the read-only workspace mount is readable.
+    user: "${CLAWSAAS_UID:-1000}:${CLAWSAAS_GID:-1000}"
     command: python -m app.bot.main
     env_file: .env
     # Read-only access to the OpenClaw agent workspace so generated media

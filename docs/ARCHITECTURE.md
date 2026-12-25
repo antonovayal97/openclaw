@@ -81,6 +81,18 @@ openclaw gateway status
   `model: "openclaw/u<uuid>"`. Это документированный способ изоляции данных
   (документация OpenClaw: session ownership — не граница безопасности; для
   разделения файлов/сессий нужны отдельные агенты или шлюзы).
+- **Fail-closed.** Если per-user агент создать не удалось (state dir недоступен,
+  нет прав, битый конфиг), запрос отклоняется с `isolation_unavailable`;
+  общий default-агент не используется, потому что его workspace общий для всех
+  пользователей. Default-агент применяется только при явном
+  `OPENCLAW_PER_USER_AGENTS=false`.
+- **UID/GID контейнеров.** Backend/bot запускаются с UID/GID хостового
+  пользователя `clawsaas` (`CLAWSAAS_UID`/`CLAWSAAS_GID` в `.env`), которому
+  принадлежит `OPENCLAW_STATE_DIR`; иначе backend не может писать
+  `openclaw.json` и создавать `workspace/users/<uuid>`.
+- **Seed workspace.** `AGENTS.md` из default-workspace копируется в каждый
+  per-user workspace (и обновляется при изменении), чтобы агент видел контракт
+  доставки и правила безопасности.
 - `user` = `clawsaas-u<UUID>-g<gen>` где UUID — внутренний user ID из PostgreSQL.
 - Значение `user` формируется ТОЛЬКО сервером из аутентифицированного internal user ID.
 - Пользовательский ввод НИКОГДА не попадает в `user` / `x-openclaw-session-key`.

@@ -218,7 +218,13 @@ class OpenClawService:
         await db.commit()
         # Provision the user's own agent early (at registration) so the first
         # chat request does not race the Gateway's config hot-reload.
-        await asyncio.to_thread(self._provisioner.ensure_agent, user)
+        agent_id = await asyncio.to_thread(self._provisioner.ensure_agent, user)
+        if agent_id is None and self._settings.openclaw_per_user_agents:
+            logger.warning(
+                "Per-user agent provisioning failed for user %s at session "
+                "creation; chat requests will fail closed until it succeeds",
+                user.id,
+            )
         logger.info(
             "Created OpenClaw session %s for user %s", user.ai_session_key, user.id
         )
@@ -274,11 +280,27 @@ class OpenClawService:
         session_key = user.ai_session_key or await self.create_user_session(db, user)
 
         # Route the request to the user's own OpenClaw agent (own workspace,
-        # agentDir and sessions). Falls back to the default agent when the
-        # state dir is not accessible; the workspace directive still scopes
-        # files to the user's directory.
+        # agentDir and sessions). The default agent's workspace is shared by
+        # every user, so falling back to it would expose one user's files to
+        # another. Fail closed when per-user agents are enabled but cannot be
+        # provisioned; the default agent is used only when the operator
+        # explicitly disables per-user agents.
         agent_id = await asyncio.to_thread(self._provisioner.ensure_agent, user)
-        model = f"openclaw/{agent_id}" if agent_id else self._settings.openclaw_model
+        if agent_id:
+            model = f"openclaw/{agent_id}"
+        elif self._settings.openclaw_per_user_agents:
+            logger.error(
+                "Per-user agent provisioning failed for user %s; refusing to "
+                "use the shared default agent",
+                user.id,
+            )
+            return OpenClawResult(
+                ok=False,
+                error="AI service is temporarily unavailable",
+                error_code="isolation_unavailable",
+            )
+        else:
+            model = self._settings.openclaw_model
         workspace = self.user_workspace_dir(user)
 
         # The directive is appended to what the AGENT sees; the user's own

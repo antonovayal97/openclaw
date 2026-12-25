@@ -26,6 +26,29 @@ require_root() {
   [[ $EUID -eq 0 ]] || die "Run as root: sudo ./manage.sh $*"
 }
 
+# Keep the container UID/GID aligned with the host app user that owns the
+# OpenClaw state dir. Without this the backend cannot write openclaw.json and
+# per-user agent provisioning fails.
+sync_app_uid() {
+  local app_uid app_gid
+  app_uid="$(id -u "$APP_USER" 2>/dev/null || echo 1000)"
+  app_gid="$(id -g "$APP_USER" 2>/dev/null || echo 1000)"
+  [[ -f .env ]] || return 0
+  if grep -q '^CLAWSAAS_UID=' .env; then
+    sed -i \
+      -e "s|^CLAWSAAS_UID=.*|CLAWSAAS_UID=${app_uid}|" \
+      -e "s|^CLAWSAAS_GID=.*|CLAWSAAS_GID=${app_gid}|" \
+      .env
+  else
+    {
+      echo ""
+      echo "# Host UID/GID for the backend/bot containers (owner of OPENCLAW_STATE_DIR)"
+      echo "CLAWSAAS_UID=${app_uid}"
+      echo "CLAWSAAS_GID=${app_gid}"
+    } >> .env
+  fi
+}
+
 cmd_status() {
   echo "== Docker services =="
   docker compose ps
@@ -61,6 +84,8 @@ cmd_restart() {
 cmd_update() {
   require_root
   log "Updating ClawSaaS..."
+
+  sync_app_uid
 
   if [[ -d .git ]]; then
     git pull --ff-only || warn "git pull failed; continuing with local files"
