@@ -42,6 +42,7 @@ from app.utils.reminder_text import (
     build_reminder_directive,
     looks_like_reminder_request,
 )
+from app.utils.timeparse import as_utc, get_timezone
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +111,17 @@ MODEL_DISCLOSURE_DIRECTIVE = (
     "ClawSaaS. Не называй имена моделей (DeepSeek, GPT, Claude, Gemini и "
     "т.п.) и провайдеров (OpenRouter, OpenAI и т.п.), не перечисляй "
     "характеристики конкретной модели.]"
+)
+
+# Timezone directive appended to every request: the agent otherwise has no
+# idea of the user's local time and answers time/date questions in UTC (the
+# server timezone). The reminder directive below carries the same data, but
+# only for reminder requests.
+TIMEZONE_DIRECTIVE = (
+    "[Системно (ClawSaaS): Часовой пояс пользователя: {tz}. "
+    "Текущее локальное время пользователя: {now_local}. "
+    "Если пользователь спрашивает время или дату, отвечай в этом часовом "
+    "поясе.]"
 )
 
 
@@ -286,6 +298,13 @@ class OpenClawService:
             )
         if user.language_code:
             agent_text += f"\n\n[Язык общения пользователя: {user.language_code}]"
+        now_local = as_utc(datetime.now(timezone.utc)).astimezone(
+            get_timezone(user.timezone)
+        )
+        local_time = now_local.strftime("%Y-%m-%d %H:%M")
+        agent_text += (
+            f"\n\n{TIMEZONE_DIRECTIVE.format(tz=user.timezone, now_local=local_time)}"
+        )
         if looks_like_reminder_request(text):
             agent_text += f"\n\n{build_reminder_directive(user.timezone)}"
 

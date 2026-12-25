@@ -8,6 +8,7 @@ from aiogram.types import KeyboardButton, Message, ReplyKeyboardMarkup
 
 from app.bot.common import get_or_create_user, send_plans, usage_text
 from app.bot.context import BotServices
+from app.utils.timeparse import format_local_date
 
 router = Router()
 
@@ -45,7 +46,8 @@ async def cmd_start(message: Message, services: BotServices) -> None:
         if subscription is not None and subscription.plan is not None:
             await message.answer(
                 f"👋 С возвращением! Подписка <b>{subscription.plan.name}</b> "
-                f"активна до {subscription.expires_at:%d.%m.%Y}.\n\n"
+                f"активна до "
+                f"{format_local_date(subscription.expires_at, user.timezone)}.\n\n"
                 "Отправьте сообщение — и общайтесь с вашим персональным AI-ассистентом.",
                 reply_markup=MAIN_MENU,
             )

@@ -36,7 +36,11 @@ function fmtMoney(cents) {
 
 function fmtDate(iso) {
   if (!iso) return "—";
-  return new Date(iso).toLocaleString("ru-RU");
+  // Backend timestamps are UTC. Add "Z" when the offset is missing so the
+  // browser converts them to the viewer's local time instead of treating
+  // them as already-local.
+  const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/.test(iso);
+  return new Date(hasTz ? iso : iso + "Z").toLocaleString("ru-RU");
 }
 
 function esc(value) {

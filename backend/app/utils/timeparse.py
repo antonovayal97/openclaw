@@ -115,6 +115,12 @@ def format_local(dt: datetime, tz_name: str) -> str:
     return local.strftime("%d.%m.%Y %H:%M")
 
 
+def format_local_date(dt: datetime, tz_name: str) -> str:
+    """Format a datetime in the user's timezone as DD.MM.YYYY."""
+    local = as_utc(dt).astimezone(get_timezone(tz_name))
+    return local.strftime("%d.%m.%Y")
+
+
 def _normalize_year(year: str | None, now_local: datetime) -> int:
     if not year:
         return now_local.year

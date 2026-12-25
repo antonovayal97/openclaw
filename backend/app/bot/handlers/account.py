@@ -15,6 +15,7 @@ from aiogram.types import (
 
 from app.bot.common import get_user_by_telegram, usage_text
 from app.bot.context import BotServices
+from app.utils.timeparse import format_local_date
 
 router = Router()
 
@@ -63,14 +64,15 @@ async def cmd_account(message: Message, services: BotServices) -> None:
         summary = await services.usage.summary(db, user, plan)
 
         sub_line = (
-            f"{subscription.plan.name} до {subscription.expires_at:%d.%m.%Y}"
+            f"{subscription.plan.name} до "
+            f"{format_local_date(subscription.expires_at, user.timezone)}"
             if subscription and subscription.plan
             else "нет активной подписки"
         )
         await message.answer(
             "👤 <b>Аккаунт</b>\n\n"
             f"Telegram ID: <code>{user.telegram_id}</code>\n"
-            f"Зарегистрирован: {user.created_at:%d.%m.%Y}\n"
+            f"Зарегистрирован: {format_local_date(user.created_at, user.timezone)}\n"
             f"Подписка: {sub_line}\n\n" + usage_text(summary)
         )
 

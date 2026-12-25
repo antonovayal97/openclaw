@@ -29,6 +29,7 @@ from app.utils.reminder_text import (
 )
 from app.utils.timeparse import (
     format_local,
+    format_local_date,
     get_timezone,
     is_valid_timezone,
     parse_when,
@@ -251,6 +252,16 @@ def test_format_local():
     )
 
 
+def test_format_local_date():
+    # 23:30 UTC is already the next day in Moscow.
+    assert (
+        format_local_date(
+            datetime(2026, 12, 25, 23, 30, tzinfo=timezone.utc), "Europe/Moscow"
+        )
+        == "26.12.2026"
+    )
+
+
 # ----------------------------------------------------------------------
 # Reminder service
 # ----------------------------------------------------------------------
@@ -338,6 +349,25 @@ async def test_send_message_omits_reminder_directive_for_normal_text(db, user):
     assert result.ok
     content = captured["body"]["messages"][0]["content"]
     assert "REMINDER:" not in content
+    await service.aclose()
+
+
+async def test_send_message_includes_user_timezone_and_local_time(db, user):
+    captured = {}
+
+    def handler(request):
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": "ok"}}]}
+        )
+
+    service = await make_mock_service(handler)
+    await service.create_user_session(db, user)
+    result = await service.send_message(db, user, "который час?")
+    assert result.ok
+    content = captured["body"]["messages"][0]["content"]
+    assert "Часовой пояс пользователя: UTC" in content
+    assert "Текущее локальное время пользователя:" in content
     await service.aclose()
 
 
