@@ -65,7 +65,7 @@ async def test_provisioner_adds_and_removes_agent(db, tmp_path):
 
     # Idempotent: a second call does not duplicate or rewrite the entry.
     assert provisioner.ensure_agent(user) == agent_id
-    assert list(config["agents"]["entries"]) == [agent_id]
+    assert set(config["agents"]["entries"]) == {"main", agent_id}
 
     # Deleting removes the config entry and the private workspace.
     (provisioner.workspace_dir(user) / "file.txt").write_text("x")
@@ -73,6 +73,43 @@ async def test_provisioner_adds_and_removes_agent(db, tmp_path):
     config = json.loads(config_path.read_text(encoding="utf-8"))
     assert agent_id not in config["agents"]["entries"]
     assert not provisioner.workspace_dir(user).exists()
+
+
+async def test_provisioner_sets_multi_agent_ownership(db, tmp_path):
+    settings = _settings(tmp_path)
+    config_path = Path(settings.openclaw_config_file)
+    _write_config(config_path, {"agents": {"defaults": {}}})
+    provisioner = AgentProvisioner(settings)
+    user = User(telegram_id=next_telegram_id(), username="ownership")
+    db.add(user)
+    await db.commit()
+
+    assert provisioner.ensure_agent(user) == provisioner.agent_id(user)
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    # OpenClaw rejects the hot-reload of a multi-agent roster without
+    # agents.ownership="explicit"; the default agent owns ambient work.
+    assert config["agents"]["ownership"] == "explicit"
+    assert config["agents"]["defaults"]["systemAgent"]["agentId"] == "main"
+    assert "main" in config["agents"]["entries"]
+
+
+async def test_provisioner_preserves_existing_system_agent(db, tmp_path):
+    settings = _settings(tmp_path)
+    config_path = Path(settings.openclaw_config_file)
+    _write_config(
+        config_path,
+        {"agents": {"defaults": {"systemAgent": {"agentId": "ops"}}}},
+    )
+    provisioner = AgentProvisioner(settings)
+    user = User(telegram_id=next_telegram_id(), username="ops-owner")
+    db.add(user)
+    await db.commit()
+
+    assert provisioner.ensure_agent(user) == provisioner.agent_id(user)
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    assert config["agents"]["ownership"] == "explicit"
+    assert config["agents"]["defaults"]["systemAgent"]["agentId"] == "ops"
+    assert "main" not in config["agents"]["entries"]
 
 
 async def test_provisioner_handles_json5_config(db, tmp_path):

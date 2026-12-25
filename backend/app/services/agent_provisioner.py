@@ -120,6 +120,31 @@ class AgentProvisioner:
                 entries = agents.setdefault("entries", {})
                 if not isinstance(entries, dict):
                     raise TypeError("agents.entries is not an object")
+
+                # Adding a second agent turns the config into a multi-agent
+                # roster. OpenClaw rejects the hot-reload unless
+                # agents.ownership is "explicit" ("config reload skipped
+                # (invalid config): agents.ownership: multi-agent rosters
+                # require agents.ownership=\"explicit\" ..."), which leaves the
+                # new agent unknown to the Gateway. Give ambient/system work an
+                # owner too (the default agent), matching `openclaw doctor`.
+                changed = False
+                if agents.get("ownership") != "explicit":
+                    agents["ownership"] = "explicit"
+                    changed = True
+                defaults = agents.setdefault("defaults", {})
+                if not isinstance(defaults, dict):
+                    raise TypeError("agents.defaults is not an object")
+                system_agent = defaults.setdefault("systemAgent", {})
+                if not isinstance(system_agent, dict):
+                    raise TypeError("agents.defaults.systemAgent is not an object")
+                if not system_agent.get("agentId"):
+                    system_agent["agentId"] = "main"
+                    changed = True
+                if system_agent.get("agentId") == "main" and "main" not in entries:
+                    entries["main"] = {}
+                    changed = True
+
                 desired: dict = {
                     "workspace": str(self.workspace_dir(user)),
                     "agentDir": str(self.agent_dir(user)),
@@ -132,7 +157,6 @@ class AgentProvisioner:
                     # Reconcile managed keys so toggling OPENCLAW_AGENT_SANDBOX
                     # applies to agents provisioned earlier. Other per-agent
                     # settings are preserved.
-                    changed = False
                     for key, value in desired.items():
                         if existing.get(key) != value:
                             existing[key] = value

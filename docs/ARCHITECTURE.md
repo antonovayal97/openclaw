@@ -92,6 +92,11 @@ openclaw gateway status
   `ensure_agent` вызывается из процесса бота на каждом сообщении, поэтому без
   доступа к `openclaw.json` провижининг падает (и запрос отклоняется
   fail-closed).
+- **Multi-agent roster.** При добавлении второго агента провижинер выставляет
+  `agents.ownership: "explicit"` и `agents.defaults.systemAgent.agentId` (по
+  умолчанию `main`); без этого OpenClaw отклоняет hot-reload
+  (`config reload skipped (invalid config): agents.ownership`) и новый агент
+  остаётся неизвестным Gateway.
 - **Seed workspace.** `AGENTS.md` из default-workspace копируется в каждый
   per-user workspace (и обновляется при изменении), чтобы агент видел контракт
   доставки и правила безопасности.
