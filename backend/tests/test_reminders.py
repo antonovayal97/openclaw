@@ -1,7 +1,9 @@
 """Reminders, scheduler and digest tests."""
 
 import json
+import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -227,6 +229,19 @@ def test_build_reminder_directive_contains_time_and_tz():
     assert "2026-12-25T12:00:00Z" in directive
     assert "Europe/Moscow" in directive
     assert "2026-12-25 15:00" in directive
+
+
+def test_migration_revision_ids_fit_alembic_version():
+    versions_dir = Path(__file__).resolve().parents[1] / "migrations" / "versions"
+    for path in versions_dir.glob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        match = re.search(r'^revision:\s*str\s*=\s*"([^"]+)"', text, re.M)
+        if match:
+            revision = match.group(1)
+            assert len(revision) <= 32, (
+                f"{path.name}: revision {revision!r} is {len(revision)} chars "
+                "(alembic_version.version_num is varchar(32))"
+            )
 
 
 def test_format_local():

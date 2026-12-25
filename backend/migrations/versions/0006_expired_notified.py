@@ -1,6 +1,6 @@
 """Track post-expiry subscription notifications.
 
-Revision ID: 0006_subscription_expired_notified
+Revision ID: 0006_expired_notified
 Revises: 0005_reminders_digests
 Create Date: 2026-12-25
 """
@@ -9,7 +9,7 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0006_subscription_expired_notified"
+revision: str = "0006_expired_notified"
 down_revision: Union[str, None] = "0005_reminders_digests"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

@@ -364,7 +364,7 @@ pip install -r requirements.txt
 pytest tests/ -v
 ```
 
-160 тестов: регистрация, авторизация, CSRF, подписки, webhook-подпись и
+161 тест: регистрация, авторизация, CSRF, подписки, webhook-подпись и
 идемпотентность, stub-страница оплаты и webhook-активация, защита от подмены
 тарифа, лимиты, rate limiting, изоляция сессий и данных, директивы
 безопасности/вложений, ошибки OpenClaw (409/503/timeout/unreachable),
@@ -404,7 +404,7 @@ clawsaas/
 │   │   ├── security/           # password (argon2), tokens, csrf
 │   │   └── utils/              # text, timeparse, reminder_text
 │   ├── migrations/             # alembic: 0001..0006
-│   └── tests/                  # pytest: 160 тестов
+│   └── tests/                  # pytest: 161 тест
 ├── admin/                      # SPA админ-панели
 ├── nginx/                      # nginx.conf + conf.d шаблон сайта
 ├── scripts/                    # backup.sh, restore.sh, healthcheck.sh, fix-image-gen.sh
@@ -464,7 +464,7 @@ clawsaas/
 | Симптом | Действие |
 |---|---|
 | Бот не отвечает | `sudo ./manage.sh logs bot`; проверьте `TELEGRAM_BOT_TOKEN` |
-| Напоминания/дайджесты не приходят | `sudo ./manage.sh logs bot`: проверьте `SCHEDULER_ENABLED=true` и тик планировщика; `/timezone` и `/digest` у пользователя; миграцию `0005_reminders_digests` (`alembic current`) |
+| Напоминания/дайджесты не приходят | `sudo ./manage.sh logs bot`: проверьте `SCHEDULER_ENABLED=true` и тик планировщика; `/timezone` и `/digest` у пользователя; миграцию `0006_expired_notified` (`alembic current`) |
 | Сгенерированная картинка/файл не пришёл | `sudo ./manage.sh logs bot`: ищите `Skipping agent file reference` или `workspace ... is not present`; проверьте, что workspace OpenClaw смонтирован в контейнер бота (`OPENCLAW_WORKSPACE_DIR` в `.env` + volume в `docker-compose.yml`), что агент сохранил файл туда и дал на него ссылку в ответе (`MEDIA:file://...`), и что `AGENTS.md` лежит в workspace агента — установщик копирует его из `openclaw/`, без него агент не знает контракт доставки |
 | Агент пишет «Готово — картинка …», а вложения нет | Быстрый фикс: `sudo ./scripts/fix-image-gen.sh` — сеет новый `AGENTS.md` в workspace агента, добавляет `mediaModels.image` в `openclaw.json` (с бэкапами) и перезапускает gateway. Требует свежий код на сервере (скрипт сам проверяет и скажет). Проверка: `sudo -u clawsaas bash -lc 'export PATH="$HOME/.npm-global/bin:$PATH"; openclaw infer image providers'` — openrouter должен быть configured; healthcheck (`./manage.sh status`) предупреждает, если что-то из этого отсутствует |
 | `openclaw gateway` не поднят | `sudo -u clawsaas openclaw gateway status`; `openclaw doctor` |
@@ -478,6 +478,6 @@ clawsaas/
 
 **Готовность:** установка на чистый VPS → бот отвечает → регистрация →
 изолированная AI-сессия → OpenClaw обрабатывает сообщения → лимиты →
-админ-панель → backup/restore (включая workspace) → 160 тестов проходят.
+админ-панель → backup/restore (включая workspace) → 161 тест проходит.
 Активация подписок после подключения реального платёжного провайдера
 (раздел [Платежи](#платежи)).
