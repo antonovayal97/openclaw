@@ -11,7 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.config import Settings, get_settings
 from app.database import async_session_factory
 from app.services.digest_service import DigestService
+from app.services.document_service import DocumentService
 from app.services.memory_service import MemoryService
+from app.services.ocr_service import OcrService
 from app.services.openclaw_service import OpenClawService
 from app.services.payment_provider import get_payment_provider
 from app.services.reminder_service import ReminderService
@@ -29,6 +31,8 @@ class BotServices:
     db_session_factory: async_sessionmaker[AsyncSession]
     openclaw: OpenClawService
     stt: SttService
+    ocr: OcrService
+    documents: DocumentService
     usage: UsageService
     memory: MemoryService
     subscriptions: SubscriptionService
@@ -54,6 +58,7 @@ async def build_services(settings: Settings | None = None) -> BotServices:
         )
 
     provider = get_payment_provider(settings)
+    ocr = OcrService(settings)
 
     return BotServices(
         settings=settings,
@@ -61,6 +66,8 @@ async def build_services(settings: Settings | None = None) -> BotServices:
         db_session_factory=async_session_factory,
         openclaw=OpenClawService(settings),
         stt=SttService(settings),
+        ocr=ocr,
+        documents=DocumentService(settings, ocr),
         usage=UsageService(settings, redis=redis),
         memory=MemoryService(),
         subscriptions=SubscriptionService(settings, provider),

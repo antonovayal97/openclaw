@@ -70,6 +70,17 @@ class Settings(BaseSettings):
     stt_language: str = ""
     stt_timeout_seconds: float = 60.0
 
+    # --- OCR (scanned PDFs) ---
+    # Any OpenAI-compatible chat-completions endpoint with vision support
+    # (OpenRouter by default, reusing the OpenRouter key). Empty OCR_API_KEY
+    # disables OCR: scanned PDFs without a text layer are reported as
+    # unsupported instead of failing silently.
+    ocr_api_key: str = ""
+    ocr_api_url: str = "https://openrouter.ai/api/v1/chat/completions"
+    ocr_model: str = "openai/gpt-4o-mini"
+    ocr_timeout_seconds: float = 120.0
+    ocr_max_pages: int = 10
+
     # --- Application security ---
     secret_key: str = ""
     admin_username: str = "admin"

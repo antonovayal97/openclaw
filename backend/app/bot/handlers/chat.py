@@ -28,6 +28,12 @@ from sqlalchemy import select
 from app.bot.common import get_user_by_telegram, send_plans
 from app.bot.context import BotServices
 from app.models import User
+from app.services.document_service import (
+    DocumentExtraction,
+    document_kind,
+    is_image_document,
+    is_legacy_document,
+)
 from app.utils.reminder_text import (
     extract_reminder_directives,
     looks_like_reminder_request,
@@ -78,6 +84,15 @@ class VoiceAudio:
     """Downloaded voice/video-note bytes, ready for transcription."""
 
     data: bytes
+    mime_type: str
+
+
+@dataclass
+class DocumentInput:
+    """Downloaded binary document, extracted after the gating checks."""
+
+    data: bytes
+    filename: str
     mime_type: str
 
 
@@ -468,12 +483,48 @@ async def _create_reminders_from_ai(
     return created, errors
 
 
+def _build_document_prompt(
+    filename: str, extraction: DocumentExtraction, question: str
+) -> str:
+    """Build the agent prompt from extracted document text and the caption."""
+    header = f"[Документ: {filename}"
+    if extraction.pages:
+        header += f", страниц: {extraction.pages}"
+    if extraction.ocr_used:
+        header += ", OCR"
+    if extraction.truncated:
+        header += ", текст обрезан"
+    header += "]"
+    prompt = f"{header}\n{extraction.text}"
+    if question.strip():
+        prompt += f"\n\nВопрос: {question.strip()}"
+    return prompt
+
+
+def _document_error_text(extraction: DocumentExtraction) -> str:
+    """User-facing message for a failed document extraction."""
+    if extraction.error_code == "ocr_disabled":
+        return (
+            "📄 В PDF нет текстового слоя (это скан), а OCR не настроен. "
+            "Попросите администратора включить OCR (OCR_API_KEY) или "
+            "отправьте документ с текстовым слоем."
+        )
+    if extraction.error_code == "encrypted":
+        return "📄 PDF защищён паролем — снимите защиту и отправьте снова."
+    if extraction.error_code == "ocr_failed":
+        return "⚠️ Не удалось распознать текст в скане. Попробуйте ещё раз позже."
+    if extraction.error_code == "empty":
+        return "📄 Документ пуст или не содержит страниц."
+    return "⚠️ Не удалось прочитать документ. Проверьте, что файл не повреждён."
+
+
 async def _process(
     message: Message,
     services: BotServices,
     text: str,
     images: list[str] | None = None,
     voice: VoiceAudio | None = None,
+    document: DocumentInput | None = None,
 ) -> None:
     async with services.db_session_factory() as db:
         user = await get_user_by_telegram(db, message.from_user.id)
@@ -541,6 +592,27 @@ async def _process(
                 ):
                     await message.answer(part)
 
+            memory_text = text
+            reminder_source = text
+            if document is not None:
+                extraction = await services.documents.extract(
+                    document.data, document.filename, document.mime_type
+                )
+                if not extraction.ok:
+                    await message.answer(_document_error_text(extraction))
+                    return
+                if not extraction.text.strip():
+                    await message.answer(
+                        "📄 В документе не найден текст. Если это скан или "
+                        "изображение, отправьте его как фото — ассистент умеет "
+                        "читать изображения."
+                    )
+                    return
+                memory_text = f"[Документ: {document.filename}]"
+                if text.strip():
+                    memory_text += f" {text.strip()}"
+                text = _build_document_prompt(document.filename, extraction, text)
+
             started = time.monotonic()
             result = await services.openclaw.send_message(db, user, text, images)
         finally:
@@ -563,9 +635,9 @@ async def _process(
             raw_reply = result.text or ""
             reply_text, reminder_specs = extract_reminder_directives(raw_reply)
             created_reminders, reminder_errors = await _create_reminders_from_ai(
-                db, services, user, text, reminder_specs
+                db, services, user, reminder_source, reminder_specs
             )
-            await services.memory.save_message(db, user.id, "user", text)
+            await services.memory.save_message(db, user.id, "user", memory_text)
             await services.memory.save_message(db, user.id, "assistant", reply_text)
             display_text = _strip_file_references(reply_text)
             display_text = _strip_gateway_media(display_text)
@@ -667,27 +739,66 @@ async def handle_document(message: Message, services: BotServices) -> None:
         )
         return
 
-    mime = document.mime_type or ""
+    mime = (document.mime_type or "").split(";", 1)[0].strip().lower()
     name = document.file_name or ""
-    is_text_doc = mime in TEXT_DOCUMENT_MIMES or name.lower().endswith(TEXT_DOCUMENT_EXTENSIONS)
 
-    if not is_text_doc:
+    if is_legacy_document(name, mime):
         await message.answer(
-            "📄 Бинарные документы (PDF, DOCX и т.п.) пока не поддерживаются "
-            "текущим интерфейсом OpenClaw. Отправьте текст или изображение — "
-            "текстовые документы (TXT, MD, CSV, JSON) поддерживаются."
+            "📄 Старые форматы Word/Excel/PowerPoint (.doc, .xls, .ppt) не "
+            "поддерживаются. Сохраните документ как .docx, .xlsx или .pptx "
+            "и отправьте снова."
+        )
+        return
+
+    is_text_doc = mime in TEXT_DOCUMENT_MIMES or name.lower().endswith(
+        TEXT_DOCUMENT_EXTENSIONS
+    )
+    is_binary_doc = document_kind(name, mime) is not None
+    is_image_doc = is_image_document(name, mime)
+
+    if not (is_text_doc or is_binary_doc or is_image_doc):
+        await message.answer(
+            "📄 Этот тип файла не поддерживается. Поддерживаются: PDF, DOCX, "
+            "XLSX, PPTX, текстовые документы (TXT, MD, CSV, JSON) и изображения."
         )
         return
 
     tg_file = await message.bot.get_file(document.file_id)
     buffer = BytesIO()
     await message.bot.download_file(tg_file.file_path, buffer)
-    content = buffer.getvalue().decode("utf-8", errors="replace")[:MAX_TEXT_DOCUMENT_CHARS]
+    data = buffer.getvalue()
 
-    prompt = f"[Документ: {name}]\n{content}"
-    if message.caption:
-        prompt += f"\n\nВопрос: {message.caption}"
-    await _process(message, services, prompt)
+    if is_text_doc:
+        content = data.decode("utf-8", errors="replace")[:MAX_TEXT_DOCUMENT_CHARS]
+        prompt = f"[Документ: {name}]\n{content}"
+        if message.caption:
+            prompt += f"\n\nВопрос: {message.caption}"
+        await _process(message, services, prompt)
+        return
+
+    if is_image_doc:
+        mime_type = (
+            mime
+            if mime.startswith("image/")
+            else (mimetypes.guess_type(name)[0] or "image/jpeg")
+        )
+        data_url = f"data:{mime_type};base64,{base64.b64encode(data).decode()}"
+        await _process(
+            message,
+            services,
+            message.caption or "Опиши, что на изображении.",
+            images=[data_url],
+        )
+        return
+
+    await _process(
+        message,
+        services,
+        message.caption or "",
+        document=DocumentInput(
+            data=data, filename=name or "document", mime_type=mime
+        ),
+    )
 
 
 async def _handle_audio(

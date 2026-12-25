@@ -72,6 +72,7 @@ async def main() -> None:
         await scheduler.stop()
         await services.openclaw.aclose()
         await services.stt.aclose()
+        await services.ocr.aclose()
         await bot.session.close()
 
 

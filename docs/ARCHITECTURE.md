@@ -194,6 +194,8 @@ graph TD
 | `backend/app/bot/handlers/account.py` | /account /settings /support, сброс истории, удаление |
 | `backend/app/bot/handlers/reminders.py` | /remind /reminders /digest /timezone, отмена напоминаний |
 | `backend/app/services/openclaw_service.py` | Интеграция Gateway (контракт из раздела 1) |
+| `backend/app/services/ocr_service.py` | OCR сканов PDF через vision-модель (OpenAI-совместимый API) |
+| `backend/app/services/document_service.py` | Извлечение текста из PDF/DOCX/XLSX/PPTX + OCR сканов |
 | `backend/app/services/usage_service.py` | Счётчики, лимиты, rate limiting, стоимость |
 | `backend/app/services/subscription_service.py` | Подписки, продление, отмена, блокировка |
 | `backend/app/services/memory_service.py` | История диалогов, настройки, язык, инструкции |
@@ -241,6 +243,8 @@ graph TD
 | `tests/test_sessions.py` | Изоляция сессий, ротация key, недоверие клиентскому вводу |
 | `tests/test_usage.py` | Лимиты, счётчики, повторная обработка webhook |
 | `tests/test_reminders.py` | Парсинг времени, напоминания, планировщик, дайджесты, админ-API |
+| `tests/test_documents.py` | Извлечение PDF/DOCX/XLSX/PPTX, OCR сканов, ошибки парсинга |
+| `tests/test_ocr.py` | OCR-сервис: успех, ошибки, таймаут, отключённое состояние |
 
 ---
 
