@@ -265,6 +265,7 @@ OCR_MODEL=openai/gpt-4o-mini
 # above; set VIDEO_API_KEY= (empty) to disable video generation.
 VIDEO_API_KEY=${OPENROUTER_API_KEY}
 VIDEO_MODEL=heygen/heygen-video-1
+VIDEO_MAX_DURATION=10
 
 SECRET_KEY=${SECRET_KEY}
 ADMIN_USERNAME=admin

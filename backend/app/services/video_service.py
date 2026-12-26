@@ -118,12 +118,31 @@ class VideoService:
                 ok=False, error="Empty prompt", error_code="empty_prompt"
             )
 
+        max_duration = max(1, self._settings.video_max_duration)
+        if duration is None:
+            effective_duration = min(self._settings.video_duration, max_duration)
+        else:
+            if duration < 1:
+                return VideoResult(
+                    ok=False,
+                    error="Invalid video duration",
+                    error_code="invalid_duration",
+                )
+            if duration > max_duration:
+                return VideoResult(
+                    ok=False,
+                    error=(
+                        f"Video duration {duration}s exceeds the limit of "
+                        f"{max_duration}s"
+                    ),
+                    error_code="duration_exceeded",
+                )
+            effective_duration = duration
+
         payload: dict = {
             "model": self._settings.video_model,
             "prompt": prompt,
-            "duration": (
-                duration if duration is not None else self._settings.video_duration
-            ),
+            "duration": effective_duration,
             "resolution": resolution or self._settings.video_resolution,
             "aspect_ratio": aspect_ratio or self._settings.video_aspect_ratio,
         }

@@ -23,12 +23,14 @@ logger = logging.getLogger(__name__)
 
 router = Router()
 
-VIDEO_USAGE = (
-    "🎬 <b>Генерация видео</b>\n\n"
-    "Отправьте описание сцены после команды:\n"
-    "<code>/video кот-астронавт идёт по Луне</code>\n\n"
-    "Генерация занимает несколько минут — дождитесь ответа."
-)
+def _video_usage(default_duration: int, max_duration: int) -> str:
+    return (
+        "🎬 <b>Генерация видео</b>\n\n"
+        "Отправьте описание сцены после команды:\n"
+        "<code>/video кот-астронавт идёт по Луне</code>\n\n"
+        f"Длительность: {default_duration} с (максимум {max_duration} с).\n"
+        "Генерация занимает несколько минут — дождитесь ответа."
+    )
 
 
 @router.message(Command("video"))
@@ -36,7 +38,9 @@ async def cmd_video(message: Message, services: BotServices) -> None:
     parts = (message.text or "").split(maxsplit=1)
     prompt = parts[1].strip() if len(parts) > 1 else ""
     if not prompt:
-        await message.answer(VIDEO_USAGE)
+        max_duration = max(1, services.settings.video_max_duration)
+        default_duration = min(services.settings.video_duration, max_duration)
+        await message.answer(_video_usage(default_duration, max_duration))
         return
     if not services.video.enabled:
         await message.answer("⚠️ Генерация видео не настроена.")

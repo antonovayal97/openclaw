@@ -323,3 +323,48 @@ async def test_empty_prompt_is_rejected():
 
     assert not result.ok
     assert result.error_code == "empty_prompt"
+
+
+# --- duration limit --------------------------------------------------------
+
+
+async def test_duration_above_limit_is_rejected():
+    captured: dict = {}
+    service = await _service(_completed_handler(captured), video_max_duration=10)
+    result = await service.generate("prompt", duration=11)
+
+    assert not result.ok
+    assert result.error_code == "duration_exceeded"
+    assert "10" in result.error
+    # Rejected before any HTTP request is made.
+    assert "requests" not in captured
+
+
+async def test_duration_at_limit_is_allowed():
+    captured: dict = {}
+    service = await _service(_completed_handler(captured), video_max_duration=10)
+    result = await service.generate("prompt", duration=10)
+
+    assert result.ok
+    payload = json.loads(captured["requests"][0].content)
+    assert payload["duration"] == 10
+
+
+async def test_default_duration_is_clamped_to_max():
+    captured: dict = {}
+    service = await _service(
+        _completed_handler(captured), video_duration=30, video_max_duration=10
+    )
+    result = await service.generate("prompt")
+
+    assert result.ok
+    payload = json.loads(captured["requests"][0].content)
+    assert payload["duration"] == 10
+
+
+async def test_invalid_duration_is_rejected():
+    service = await _service(_completed_handler())
+    result = await service.generate("prompt", duration=0)
+
+    assert not result.ok
+    assert result.error_code == "invalid_duration"
