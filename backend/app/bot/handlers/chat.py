@@ -175,6 +175,52 @@ FILE_LABEL_RE = re.compile(
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
 MAX_DELIVERED_FILE_BYTES = 20 * 1024 * 1024
 
+# Internal workspace files and directories the agent must never expose to
+# users. The directive in openclaw_service.py forbids naming them; these
+# patterns are the safety net for replies that still leak them.
+_INTERNAL_FILE_NAMES = frozenset(
+    name.lower()
+    for name in (
+        "AGENTS.md",
+        "SOUL.md",
+        "USER.md",
+        "IDENTITY.md",
+        "BOOTSTRAP.md",
+        "MEMORY.md",
+    )
+)
+_INTERNAL_DIR_NAMES = frozenset({".agents", ".openclaw", "memory", "skills"})
+_INTERNAL_NAME_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"`?\.agents/skills/?`?", re.IGNORECASE), "навыки"),
+    (re.compile(r"`?\.openclaw/?`?", re.IGNORECASE), "служебные данные"),
+    (re.compile(r"`?\bAGENTS\.md\b`?", re.IGNORECASE), "правила"),
+    (re.compile(r"`?\bSOUL\.md\b`?", re.IGNORECASE), "характер"),
+    (re.compile(r"`?\bUSER\.md\b`?", re.IGNORECASE), "профиль"),
+    (re.compile(r"`?\bIDENTITY\.md\b`?", re.IGNORECASE), "имя"),
+    (re.compile(r"`?\bBOOTSTRAP\.md\b`?", re.IGNORECASE), "настройка"),
+    (re.compile(r"`?\bMEMORY\.md\b`?", re.IGNORECASE), "память"),
+    (re.compile(r"`?\bmemory/`?", re.IGNORECASE), "память"),
+    (re.compile(r"`?\bskills/`?", re.IGNORECASE), "навыки"),
+)
+
+
+def _redact_internal_names(text: str) -> str:
+    """Replace internal workspace names the agent may still leak."""
+    for pattern, replacement in _INTERNAL_NAME_REPLACEMENTS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def _is_internal_workspace_file(path: Path, workspace: Path) -> bool:
+    """True for the agent's own config/memory files (never user deliverables)."""
+    try:
+        rel = path.relative_to(workspace.resolve())
+    except ValueError:
+        return False
+    if rel.name.lower() in _INTERNAL_FILE_NAMES:
+        return True
+    return any(part.lower() in _INTERNAL_DIR_NAMES for part in rel.parts[:-1])
+
 
 def _extract_file_references(text: str) -> list[str]:
     """Return file references the agent included in its reply.
@@ -270,6 +316,7 @@ async def _deliver_referenced_files(
         )
     delivered_paths: set[Path] = set()
     delivered = 0
+    referenced = 0
     for raw_ref in refs:
         path = _resolve_workspace_file(raw_ref, workspace)
         if path is None:
@@ -277,7 +324,14 @@ async def _deliver_referenced_files(
                 "Skipping agent file reference (outside workspace or missing): %r",
                 raw_ref,
             )
+            referenced += 1
             continue
+        if _is_internal_workspace_file(path, workspace):
+            # The agent's own config/memory files are service internals: never
+            # send them to the user and do not count them as a failed delivery.
+            logger.info("Skipping internal workspace file: %s", path)
+            continue
+        referenced += 1
         if path in delivered_paths:
             continue
         delivered_paths.add(path)
@@ -309,7 +363,7 @@ async def _deliver_referenced_files(
             delivered += 1
         except Exception:  # noqa: BLE001 — media delivery is best-effort
             logger.exception("Failed to send agent file: %s", path)
-    return (len(refs), delivered)
+    return (referenced, delivered)
 
 
 def _extract_gateway_media(text: str) -> list[str]:
@@ -649,6 +703,7 @@ async def _process(
             await services.memory.save_message(db, user.id, "assistant", reply_text)
             display_text = _strip_file_references(reply_text)
             display_text = _strip_gateway_media(display_text)
+            display_text = _redact_internal_names(display_text)
             if display_text:
                 for part in split_message(display_text):
                     await message.answer(part)

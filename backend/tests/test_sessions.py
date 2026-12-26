@@ -122,6 +122,29 @@ async def test_send_message_appends_model_disclosure_directive(db, user):
     await service.aclose()
 
 
+async def test_send_message_appends_internal_names_directive(db, user):
+    # Users must not see the agent's internal workspace names (AGENTS.md,
+    # SOUL.md, ...). Every request carries the directive so «что в хранилище?»
+    # gets a generic answer instead of a file listing.
+    captured = {}
+
+    def handler(request):
+        captured["body"] = json.loads(request.content)
+        return _ok_response()
+
+    service = await make_mock_service(handler)
+    await service.create_user_session(db, user)
+
+    result = await service.send_message(db, user, "что у тебя в хранилище")
+
+    assert result.ok
+    sent = captured["body"]["messages"][0]["content"]
+    assert "служебные имена" in sent
+    assert "AGENTS.md" in sent
+    assert "workspace" in sent
+    await service.aclose()
+
+
 async def test_sessions_are_isolated_between_users(db):
     from app.models import User
 

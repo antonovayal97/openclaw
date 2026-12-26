@@ -12,6 +12,7 @@ from app.bot.handlers.chat import (
     _deliver_images,
     _deliver_referenced_files,
     _extract_file_references,
+    _redact_internal_names,
     _resolve_workspace_file,
     _strip_file_references,
 )
@@ -105,6 +106,32 @@ def test_strip_removes_bare_filename():
 def test_strip_keeps_agent_config_files():
     text = "В хранилище: `AGENTS.md` и `SOUL.md`."
     assert _strip_file_references(text) == text
+
+
+def test_redact_internal_names_hides_workspace_files():
+    text = (
+        "Только служебное:\n"
+        "- `AGENTS.md`, `SOUL.md`, `IDENTITY.md`, `USER.md`, `BOOTSTRAP.md`\n"
+        "- папки `skills/`, `.agents/skills/`, `.openclaw/` и `memory/`"
+    )
+    redacted = _redact_internal_names(text)
+    for name in (
+        "AGENTS.md",
+        "SOUL.md",
+        "IDENTITY.md",
+        "USER.md",
+        "BOOTSTRAP.md",
+        "skills/",
+        ".agents/skills/",
+        ".openclaw/",
+        "memory/",
+    ):
+        assert name not in redacted
+
+
+def test_redact_internal_names_leaves_regular_text():
+    text = "Готово, файл moon.jpg отправлен."
+    assert _redact_internal_names(text) == text
 
 
 def test_strip_keeps_description_around_label():
@@ -231,6 +258,33 @@ async def test_deliver_labeled_text_file_as_document(tmp_path):
     assert delivered == 1
     assert len(message.documents) == 1
     assert message.documents[0].filename == "notes.txt"
+
+
+async def test_deliver_skips_internal_config_file_even_with_label(tmp_path):
+    (tmp_path / "AGENTS.md").write_text("rules", encoding="utf-8")
+    message = _FakeMessage()
+
+    referenced, delivered = await _deliver_referenced_files(
+        message, "Файл: AGENTS.md", str(tmp_path), set()
+    )
+
+    assert referenced == 0
+    assert delivered == 0
+    assert message.documents == []
+
+
+async def test_deliver_skips_files_in_internal_dirs(tmp_path):
+    (tmp_path / "memory").mkdir()
+    (tmp_path / "memory" / "notes.md").write_text("x", encoding="utf-8")
+    message = _FakeMessage()
+
+    referenced, delivered = await _deliver_referenced_files(
+        message, "Файл: memory/notes.md", str(tmp_path), set()
+    )
+
+    assert referenced == 0
+    assert delivered == 0
+    assert message.documents == []
 
 
 async def test_deliver_inline_data_url_image():
