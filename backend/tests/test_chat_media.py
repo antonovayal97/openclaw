@@ -66,6 +66,22 @@ def test_extract_ignores_urls_and_paths():
     assert _extract_file_references("catmoon.jpg") == ["catmoon.jpg"]
 
 
+def test_extract_ignores_agent_config_files():
+    # The agent lists its own workspace files in prose (often in backticks).
+    # Those are not deliverables: they must not be sent or stripped.
+    text = (
+        "В хранилище: `AGENTS.md`, `SOUL.md`, `USER.md`, `IDENTITY.md`, "
+        "`BOOTSTRAP.md`, `memory/`, `skills/`."
+    )
+    assert _extract_file_references(text) == []
+
+
+def test_extract_label_still_delivers_text_file():
+    # Text files are delivered only via the explicit delivery label.
+    assert _extract_file_references("Готово. Файл: notes.txt") == ["notes.txt"]
+    assert _extract_file_references("Готово. Файл: report.md") == ["report.md"]
+
+
 # --- display stripping -----------------------------------------------------
 # The system prompt has the agent append "Файл: <name>" so the bot can locate
 # and send the generated file. The file is delivered as a photo/document, so
@@ -84,6 +100,11 @@ def test_strip_removes_file_label_and_trailing_blank_line():
 
 def test_strip_removes_bare_filename():
     assert _strip_file_references("Сохранено moon.jpg") == "Сохранено"
+
+
+def test_strip_keeps_agent_config_files():
+    text = "В хранилище: `AGENTS.md` и `SOUL.md`."
+    assert _strip_file_references(text) == text
 
 
 def test_strip_keeps_description_around_label():
@@ -175,6 +196,41 @@ async def test_deliver_missing_file_sends_nothing(tmp_path):
 
     assert message.photos == []
     assert message.documents == []
+
+
+async def test_deliver_does_not_send_agent_config_files(tmp_path):
+    # Regression: mentioning the agent's own workspace files in a reply used
+    # to send AGENTS.md/SOUL.md/... to the user and strip their names from
+    # the text (leaving empty backticks).
+    (tmp_path / "AGENTS.md").write_text("rules", encoding="utf-8")
+    (tmp_path / "SOUL.md").write_text("soul", encoding="utf-8")
+    message = _FakeMessage()
+
+    referenced, delivered = await _deliver_referenced_files(
+        message,
+        "В хранилище: `AGENTS.md`, `SOUL.md`.",
+        str(tmp_path),
+        set(),
+    )
+
+    assert referenced == 0
+    assert delivered == 0
+    assert message.documents == []
+    assert message.photos == []
+
+
+async def test_deliver_labeled_text_file_as_document(tmp_path):
+    (tmp_path / "notes.txt").write_text("hello", encoding="utf-8")
+    message = _FakeMessage()
+
+    referenced, delivered = await _deliver_referenced_files(
+        message, "Готово. Файл: notes.txt", str(tmp_path), set()
+    )
+
+    assert referenced == 1
+    assert delivered == 1
+    assert len(message.documents) == 1
+    assert message.documents[0].filename == "notes.txt"
 
 
 async def test_deliver_inline_data_url_image():

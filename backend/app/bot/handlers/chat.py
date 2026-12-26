@@ -143,19 +143,24 @@ MEDIA_DIRECTIVE_RE = re.compile(r"MEDIA:\s*(file://[^\s]+)")
 GATEWAY_MEDIA_MD_RE = re.compile(r"\[([^\]]*)\]\((/api/chat/media/[^)\s]+)\)")
 # Bare gateway media paths: /api/chat/media/outgoing/...
 GATEWAY_MEDIA_BARE_RE = re.compile(r"/api/chat/media/[^\s)]+")
-# Deliverable file extensions the agent may reference by bare name. Shared by
-# the bare-name and "Файл:" label patterns so the two stay in sync.
-_DELIVERABLE_EXT_RE = (
+# Media and binary deliverables the agent may reference by bare name. Text-ish
+# extensions (txt, md, csv, json) are deliberately excluded: the agent's own
+# workspace files (AGENTS.md, SOUL.md, ...) and ordinary prose mention them,
+# and a bare mention must not turn into an attachment or be stripped from the
+# reply. Text files are still delivered via the explicit "Файл:" label.
+_BARE_EXT_RE = (
     r"jpg|jpeg|png|gif|webp|bmp|mp3|ogg|wav|m4a"
-    r"|mp4|mov|webm|pdf|txt|md|csv|json|zip|docx|xlsx|pptx"
+    r"|mp4|mov|webm|pdf|zip|docx|xlsx|pptx"
 )
+# Extensions accepted after the explicit "Файл:" delivery label.
+_LABEL_EXT_RE = _BARE_EXT_RE + r"|txt|md|csv|json"
 # Bare filenames with a deliverable extension mentioned in plain text
 # ("moon.jpg"). The agent does not always emit a file:// link; such names are
 # resolved against the workspace root like file:// references. The lookbehind
 # keeps matches inside URLs, paths and longer words out.
 BARE_FILE_RE = re.compile(
     r"(?<![\w/.-])"
-    r"((?:[\w.-]+/)*[\w.-]+\.(?:" + _DELIVERABLE_EXT_RE + r"))"
+    r"((?:[\w.-]+/)*[\w.-]+\.(?:" + _BARE_EXT_RE + r"))"
     r"\b",
     re.IGNORECASE,
 )
@@ -164,7 +169,7 @@ BARE_FILE_RE = re.compile(
 # file is delivered as a photo/document, so the label and name are removed
 # from the visible reply by _strip_file_references.
 FILE_LABEL_RE = re.compile(
-    r"(?:Файл|File)\s*:\s*(?:[\w.-]+/)*[\w.-]+\.(?:" + _DELIVERABLE_EXT_RE + r")\b",
+    r"(?:Файл|File)\s*:\s*((?:[\w.-]+/)*[\w.-]+\.(?:" + _LABEL_EXT_RE + r"))\b",
     re.IGNORECASE,
 )
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
@@ -182,8 +187,11 @@ def _extract_file_references(text: str) -> list[str]:
     """
     refs = [m.group(2) for m in MARKDOWN_FILE_LINK_RE.finditer(text)]
     refs += [m.group(1) for m in MEDIA_DIRECTIVE_RE.finditer(text)]
+    refs += [m.group(1) for m in FILE_LABEL_RE.finditer(text)]
     refs += [m.group(1) for m in BARE_FILE_RE.finditer(text)]
-    return refs
+    # A label like "Файл: moon.jpg" is also matched by the bare-name pattern;
+    # keep the first occurrence so each reference is reported once.
+    return list(dict.fromkeys(refs))
 
 
 def _strip_file_references(text: str) -> str:
