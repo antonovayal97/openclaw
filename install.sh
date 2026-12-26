@@ -203,6 +203,18 @@ if [[ -f "$ENV_FILE" ]]; then
     } >> "$ENV_FILE"
     log "OCR_API_KEY appended to .env (scanned PDF OCR enabled)."
   fi
+
+  # Video generation (added after the first releases): append once, reusing
+  # the OpenRouter key collected in this run.
+  if ! grep -q '^VIDEO_API_KEY=' "$ENV_FILE"; then
+    {
+      echo ""
+      echo "# Video generation (OpenRouter Videos API) — appended by install.sh"
+      echo "VIDEO_API_KEY=${OPENROUTER_API_KEY}"
+      echo "VIDEO_MODEL=heygen/heygen-video-1"
+    } >> "$ENV_FILE"
+    log "VIDEO_API_KEY appended to .env (video generation enabled)."
+  fi
 else
   SECRET_KEY="$(gen_secret 32)"
   OPENCLAW_GATEWAY_TOKEN="$(gen_secret 32)"
@@ -248,6 +260,11 @@ STT_MODEL=openai/whisper-large-v3
 # above; set OCR_API_KEY= (empty) to disable OCR.
 OCR_API_KEY=${OPENROUTER_API_KEY}
 OCR_MODEL=openai/gpt-4o-mini
+
+# Video generation (OpenRouter Videos API). Reuses the OpenRouter key collected
+# above; set VIDEO_API_KEY= (empty) to disable video generation.
+VIDEO_API_KEY=${OPENROUTER_API_KEY}
+VIDEO_MODEL=heygen/heygen-video-1
 
 SECRET_KEY=${SECRET_KEY}
 ADMIN_USERNAME=admin

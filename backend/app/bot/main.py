@@ -16,7 +16,7 @@ from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
 
 from app.bot.context import build_services
-from app.bot.handlers import account, billing, chat, reminders, start
+from app.bot.handlers import account, billing, chat, reminders, start, video
 from app.config import get_settings
 from app.middleware.services import ServicesMiddleware
 from app.services.scheduler_service import SchedulerService
@@ -48,6 +48,7 @@ async def main() -> None:
     dp.include_router(billing.router)
     dp.include_router(account.router)
     dp.include_router(reminders.router)
+    dp.include_router(video.router)
     dp.include_router(chat.router)  # catch-all last
 
     scheduler = SchedulerService(
@@ -73,6 +74,7 @@ async def main() -> None:
         await services.openclaw.aclose()
         await services.stt.aclose()
         await services.ocr.aclose()
+        await services.video.aclose()
         await bot.session.close()
 
 

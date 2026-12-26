@@ -71,6 +71,7 @@ async def cmd_help(message: Message, services: BotServices) -> None:
         "/usage — использование\n"
         "/account — мой аккаунт\n"
         "/settings — настройки AI\n"
+        "/video — сгенерировать видео\n"
         "/remind — создать напоминание\n"
         "/reminders — мои напоминания\n"
         "/digest — дайджест использования\n"

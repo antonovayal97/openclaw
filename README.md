@@ -169,6 +169,13 @@ sudo ./manage.sh uninstall           # удаление (требует UNINSTAL
 | `OCR_API_URL` | Эндпоинт OCR (по умолчанию OpenRouter `/api/v1/chat/completions`) |
 | `OCR_MODEL` | Vision-модель для OCR (по умолчанию `openai/gpt-4o-mini`) |
 | `OCR_MAX_PAGES` | Максимум страниц скана PDF для OCR (по умолчанию 10) |
+| `VIDEO_API_KEY` | Ключ OpenRouter для генерации видео (Videos API); пусто — генерация видео отключена |
+| `VIDEO_API_URL` | Эндпоинт Videos API (по умолчанию OpenRouter `/api/v1/videos`) |
+| `VIDEO_MODEL` | Модель генерации видео (по умолчанию `heygen/heygen-video-1`) |
+| `VIDEO_RESOLUTION` | Разрешение по умолчанию (`480p`, `768p`, `1080p`, `2K`; по умолчанию `768p`) |
+| `VIDEO_ASPECT_RATIO` | Соотношение сторон по умолчанию (по умолчанию `16:9`) |
+| `VIDEO_DURATION` | Длительность по умолчанию в секундах (5–30; по умолчанию 5) |
+| `VIDEO_MAX_POLL_SECONDS` | Максимальное время ожидания генерации (по умолчанию 900) |
 | `BOT_RATE_LIMIT_PER_MINUTE` | Rate limit чата на пользователя |
 | `MAX_UPLOAD_MB` | Лимит размера загрузок |
 | `SCHEDULER_ENABLED` | Планировщик напоминаний/дайджестов (по умолчанию `true`) |

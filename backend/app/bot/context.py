@@ -20,6 +20,7 @@ from app.services.reminder_service import ReminderService
 from app.services.stt_service import SttService
 from app.services.subscription_service import SubscriptionService
 from app.services.usage_service import UsageService
+from app.services.video_service import VideoService
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,7 @@ class BotServices:
     openclaw: OpenClawService
     stt: SttService
     ocr: OcrService
+    video: VideoService
     documents: DocumentService
     usage: UsageService
     memory: MemoryService
@@ -67,6 +69,7 @@ async def build_services(settings: Settings | None = None) -> BotServices:
         openclaw=OpenClawService(settings),
         stt=SttService(settings),
         ocr=ocr,
+        video=VideoService(settings),
         documents=DocumentService(settings, ocr),
         usage=UsageService(settings, redis=redis),
         memory=MemoryService(),

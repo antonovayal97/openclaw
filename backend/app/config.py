@@ -81,6 +81,23 @@ class Settings(BaseSettings):
     ocr_timeout_seconds: float = 120.0
     ocr_max_pages: int = 10
 
+    # --- Video generation (OpenRouter Videos API) ---
+    # Asynchronous submit-poll-download API (POST /api/v1/videos). Empty
+    # VIDEO_API_KEY disables video generation: the bot reports it as
+    # unavailable instead of failing silently. Defaults target
+    # heygen/heygen-video-1 (5-30 s, 480p/768p/1080p/2K, 16:9 etc.).
+    video_api_key: str = ""
+    video_api_url: str = "https://openrouter.ai/api/v1/videos"
+    video_model: str = "heygen/heygen-video-1"
+    video_resolution: str = "768p"
+    video_aspect_ratio: str = "16:9"
+    video_duration: int = 5
+    # Per-request HTTP timeout (submit/poll/download).
+    video_timeout_seconds: float = 120.0
+    # Delay between status polls and overall polling budget.
+    video_poll_interval_seconds: float = 15.0
+    video_max_poll_seconds: float = 900.0
+
     # --- Application security ---
     secret_key: str = ""
     admin_username: str = "admin"
