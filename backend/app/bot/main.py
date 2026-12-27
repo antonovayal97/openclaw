@@ -16,7 +16,7 @@ from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
 
 from app.bot.context import build_services
-from app.bot.handlers import account, billing, chat, reminders, start, video
+from app.bot.handlers import account, billing, chat, reminders, start, tasks, video
 from app.config import get_settings
 from app.middleware.services import ServicesMiddleware
 from app.services.scheduler_service import SchedulerService
@@ -48,6 +48,7 @@ async def main() -> None:
     dp.include_router(billing.router)
     dp.include_router(account.router)
     dp.include_router(reminders.router)
+    dp.include_router(tasks.router)
     dp.include_router(video.router)
     dp.include_router(chat.router)  # catch-all last
 
@@ -59,6 +60,7 @@ async def main() -> None:
         digests=services.digests,
         usage=services.usage,
         subscriptions=services.subscriptions,
+        tasks=services.tasks,
     )
     health = await services.openclaw.health_check()
     logger.info("OpenClaw gateway health at startup: %s", health)

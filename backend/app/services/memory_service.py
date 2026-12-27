@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.message import Message
 from app.models.reminder import Reminder
 from app.models.subscription import Subscription, SubscriptionStatus
+from app.models.task import Task
 from app.models.usage import UsageDaily, UsageRecord
 from app.models.user import User
 
@@ -73,6 +74,9 @@ class MemoryService:
         reminders_deleted = (
             await db.execute(delete(Reminder).where(Reminder.user_id == user.id))
         ).rowcount or 0
+        tasks_deleted = (
+            await db.execute(delete(Task).where(Task.user_id == user.id))
+        ).rowcount or 0
 
         await db.execute(
             update(Subscription)
@@ -102,6 +106,7 @@ class MemoryService:
             "usage_records_deleted": usage_deleted,
             "usage_daily_deleted": daily_deleted,
             "reminders_deleted": reminders_deleted,
+            "tasks_deleted": tasks_deleted,
             "session_unbound": True,
             "subscriptions_cancelled": True,
         }

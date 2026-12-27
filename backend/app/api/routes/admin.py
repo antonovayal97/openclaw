@@ -26,6 +26,7 @@ from app.models import (
     Plan,
     Reminder,
     Subscription,
+    Task,
     SubscriptionStatus,
     SystemSetting,
     UsageRecord,
@@ -537,6 +538,39 @@ async def list_reminders(
                 "sent_at": r.sent_at.isoformat() if r.sent_at else None,
             }
             for r in rows
+        ]
+    }
+
+
+@router.get("/tasks")
+async def list_tasks(
+    status: str = "",
+    limit: int = 200,
+    admin: AdminUser = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = select(Task).order_by(Task.created_at.desc()).limit(
+        max(1, min(limit, 500))
+    )
+    if status:
+        stmt = stmt.where(Task.status == status)
+    rows = (await db.execute(stmt)).scalars().all()
+    return {
+        "tasks": [
+            {
+                "id": str(t.id),
+                "telegram_id": t.user.telegram_id if t.user else None,
+                "title": t.title,
+                "goal": t.goal,
+                "priority": t.priority,
+                "status": t.status,
+                "due_at": t.due_at.isoformat() if t.due_at else None,
+                "created_at": t.created_at.isoformat() if t.created_at else None,
+                "completed_at": (
+                    t.completed_at.isoformat() if t.completed_at else None
+                ),
+            }
+            for t in rows
         ]
     }
 

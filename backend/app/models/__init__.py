@@ -7,6 +7,7 @@ from app.models.payment import Payment, PaymentStatus, WebhookEvent
 from app.models.message import Message
 from app.models.system_setting import SystemSetting
 from app.models.reminder import Reminder, ReminderStatus
+from app.models.task import Task, TaskPriority, TaskStatus
 
 __all__ = [
     "AdminUser",
@@ -23,4 +24,7 @@ __all__ = [
     "SystemSetting",
     "Reminder",
     "ReminderStatus",
+    "Task",
+    "TaskPriority",
+    "TaskStatus",
 ]

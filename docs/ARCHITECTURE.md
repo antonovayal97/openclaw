@@ -212,6 +212,7 @@ graph TD
 | `backend/app/bot/handlers/billing.py` | /subscribe /plan /usage, кнопки оплаты |
 | `backend/app/bot/handlers/account.py` | /account /settings /support, сброс истории, удаление |
 | `backend/app/bot/handlers/reminders.py` | /remind /reminders /digest /timezone, отмена напоминаний |
+| `backend/app/bot/handlers/tasks.py` | /task /tasks /today /week /goals, кнопки задач |
 | `backend/app/services/openclaw_service.py` | Интеграция Gateway (контракт из раздела 1) |
 | `backend/app/services/ocr_service.py` | OCR сканов PDF через vision-модель (OpenAI-совместимый API) |
 | `backend/app/services/document_service.py` | Извлечение текста из PDF/DOCX/XLSX/PPTX + OCR сканов |
@@ -220,18 +221,20 @@ graph TD
 | `backend/app/services/memory_service.py` | История диалогов, настройки, язык, инструкции |
 | `backend/app/services/payment_provider.py` | Абстракция PaymentProvider + заглушка |
 | `backend/app/services/reminder_service.py` | CRUD напоминаний, выборка due, очистка |
+| `backend/app/services/task_service.py` | CRUD задач, планы на день/неделю, цели, просроченные |
 | `backend/app/services/digest_service.py` | Сводка использования/подписки, расписание дайджестов |
-| `backend/app/services/scheduler_service.py` | Фоновый планировщик: напоминания, окончание подписки, дайджесты |
+| `backend/app/services/scheduler_service.py` | Фоновый планировщик: напоминания, просроченные задачи, окончание подписки, дайджесты |
 | `backend/app/models/user.py` | User, AdminUser |
 | `backend/app/models/subscription.py` | Subscription, Plan |
 | `backend/app/models/usage.py` | UsageRecord, UsageDaily |
 | `backend/app/models/payment.py` | Payment, WebhookEvent |
 | `backend/app/models/reminder.py` | Reminder, ReminderStatus |
+| `backend/app/models/task.py` | Task, TaskStatus, TaskPriority |
 | `backend/app/schemas/` | Pydantic-схемы API |
 | `backend/app/middleware/` | Rate limit, security headers, логирование |
 | `backend/app/security/` | Хеш паролей (argon2), JWT/сессии, CSRF, подпись webhook |
-| `backend/app/utils/` | Хелперы (пагинация, время, разбиение сообщений, `timeparse.py`, `reminder_text.py`) |
-| `backend/migrations/` | Alembic: env.py, versions/ |
+| `backend/app/utils/` | Хелперы (пагинация, время, разбиение сообщений, `timeparse.py`, `reminder_text.py`, `task_text.py`) |
+| `backend/migrations/` | Alembic: env.py, versions/ (0001..0007) |
 
 ### admin/
 | Файл | Назначение |
@@ -262,6 +265,7 @@ graph TD
 | `tests/test_sessions.py` | Изоляция сессий, ротация key, недоверие клиентскому вводу |
 | `tests/test_usage.py` | Лимиты, счётчики, повторная обработка webhook |
 | `tests/test_reminders.py` | Парсинг времени, напоминания, планировщик, дайджесты, админ-API |
+| `tests/test_tasks.py` | Планировщик задач: парсинг, сервис, scheduler, GDPR, admin |
 | `tests/test_documents.py` | Извлечение PDF/DOCX/XLSX/PPTX, OCR сканов, ошибки парсинга |
 | `tests/test_ocr.py` | OCR-сервис: успех, ошибки, таймаут, отключённое состояние |
 
@@ -310,6 +314,7 @@ graph TD
 | Подмена `plan_code` при оплате | `payments.plan_code` привязан к платежу на сервере; форма/webhook не может повысить тариф |
 | Дублирование напоминаний/дайджестов при нескольких репликах бота | Планировщик запускается в одном процессе бота; при горизонтальном масштабировании нужен внешний планировщик или распределённая блокировка |
 | Агент не вернул `REMINDER:`-строку | Директива добавляется только при триггере напоминания; для простых форматов есть детерминированный fallback |
+| Агент не вернул `TASK:`-строки | Директива добавляется только при триггере задачи/плана; для простых форматов есть детерминированный fallback (`создай задачу ...`); при отсутствии строк задача не создаётся, пользователь может использовать `/task` |
 
 ## 6. План этапов
 

@@ -375,12 +375,13 @@ async def test_create_reminders_from_ai_specs(db, user):
     services = SimpleNamespace(
         reminders=ReminderService(), settings=get_settings()
     )
+    future = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
     created, errors = await _create_reminders_from_ai(
         db,
         services,
         user,
         "напомни завтра в 9 про встречу",
-        [("2026-12-26T09:00:00+00:00", "позвонить маме")],
+        [(future, "позвонить маме")],
     )
     assert len(created) == 1
     assert created[0].text == "позвонить маме"

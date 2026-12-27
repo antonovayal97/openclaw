@@ -15,6 +15,7 @@ router = Router()
 MAIN_MENU = ReplyKeyboardMarkup(
     keyboard=[
         [KeyboardButton(text="🤖 Мой AI-ассистент")],
+        [KeyboardButton(text="📋 Задачи")],
         [KeyboardButton(text="💳 Подписка")],
         [KeyboardButton(text="📊 Использование")],
         [KeyboardButton(text="⏰ Напоминания")],
@@ -74,6 +75,11 @@ async def cmd_help(message: Message, services: BotServices) -> None:
         "/video — сгенерировать видео (можно с фото)\n"
         "/remind — создать напоминание\n"
         "/reminders — мои напоминания\n"
+        "/task — создать задачу\n"
+        "/tasks — мои задачи\n"
+        "/today — план на сегодня\n"
+        "/week — план на неделю\n"
+        "/goals — мои цели\n"
         "/digest — дайджест использования\n"
         "/timezone — часовой пояс\n"
         "/support — поддержка\n\n"

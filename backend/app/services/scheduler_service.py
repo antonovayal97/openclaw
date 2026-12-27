@@ -23,6 +23,7 @@ from app.models.system_setting import SystemSetting
 from app.services.digest_service import DigestService
 from app.services.reminder_service import ReminderService
 from app.services.subscription_service import SubscriptionService
+from app.services.task_service import TaskService
 from app.services.usage_service import UsageService
 from app.utils.timeparse import format_local
 
@@ -40,6 +41,7 @@ class SchedulerService:
         digests: DigestService,
         usage: UsageService,
         subscriptions: SubscriptionService,
+        tasks: TaskService | None = None,
     ) -> None:
         self._bot = bot
         self._db_session_factory = db_session_factory
@@ -48,6 +50,7 @@ class SchedulerService:
         self._digests = digests
         self._usage = usage
         self._subscriptions = subscriptions
+        self._tasks = tasks or TaskService()
         self._task: asyncio.Task | None = None
         self._stop = asyncio.Event()
         self._last_cleanup_date = None
@@ -89,6 +92,7 @@ class SchedulerService:
     async def run_once(self, now: datetime | None = None) -> None:
         now = _as_utc(now) if now is not None else datetime.now(timezone.utc)
         await self._deliver_reminders(now)
+        await self._send_overdue_task_notifications(now)
         await self._send_subscription_reminders(now)
         await self._send_expired_notifications(now)
         await self._send_digests(now)
@@ -123,6 +127,51 @@ class SchedulerService:
                     await self._reminders.mark_failed(db, reminder)
                     continue
                 await self._reminders.mark_sent(db, reminder, now)
+
+    # ------------------------------------------------------------------
+    # Overdue tasks
+    # ------------------------------------------------------------------
+
+    async def _send_overdue_task_notifications(self, now: datetime) -> None:
+        async with self._db_session_factory() as db:
+            tasks = await self._tasks.overdue(db, now)
+            if not tasks:
+                return
+            groups: dict = {}
+            for task in tasks:
+                user = task.user
+                if user is None:
+                    continue
+                if user.id not in groups:
+                    groups[user.id] = (user, [])
+                groups[user.id][1].append(task)
+            for user, user_tasks in groups.values():
+                if user.is_blocked:
+                    await self._tasks.mark_overdue_notified(db, user_tasks, now)
+                    continue
+                lines = ["⚠️ <b>Просроченные задачи</b>\n"]
+                shown = user_tasks[:10]
+                for task in shown:
+                    due_local = format_local(task.due_at, user.timezone)
+                    lines.append(
+                        f"• <b>{html.escape(task.title)}</b> — срок {due_local}"
+                    )
+                remaining = len(user_tasks) - len(shown)
+                if remaining > 0:
+                    lines.append(f"…и ещё {remaining}")
+                lines.append("\nОткрыть задачи: /tasks")
+                text = "\n".join(lines)
+                try:
+                    await self._bot.send_message(
+                        user.telegram_id, text, parse_mode="HTML"
+                    )
+                except Exception as exc:  # noqa: BLE001 — delivery is best-effort
+                    logger.warning(
+                        "Overdue task notification failed for user %s: %s",
+                        user.id,
+                        exc.__class__.__name__,
+                    )
+                await self._tasks.mark_overdue_notified(db, user_tasks, now)
 
     # ------------------------------------------------------------------
     # Subscription expiry reminders
@@ -279,6 +328,11 @@ class SchedulerService:
             )
             if deleted:
                 logger.info("Cleaned up %s old reminders", deleted)
+            tasks_deleted = await self._tasks.cleanup(
+                db, self._settings.task_retention_days
+            )
+            if tasks_deleted:
+                logger.info("Cleaned up %s old tasks", tasks_deleted)
         self._last_cleanup_date = today
 
     # ------------------------------------------------------------------

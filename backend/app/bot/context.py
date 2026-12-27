@@ -19,6 +19,7 @@ from app.services.payment_provider import get_payment_provider
 from app.services.reminder_service import ReminderService
 from app.services.stt_service import SttService
 from app.services.subscription_service import SubscriptionService
+from app.services.task_service import TaskService
 from app.services.usage_service import UsageService
 from app.services.video_service import VideoService
 
@@ -40,6 +41,7 @@ class BotServices:
     subscriptions: SubscriptionService
     reminders: ReminderService
     digests: DigestService
+    tasks: TaskService
 
 
 async def build_services(settings: Settings | None = None) -> BotServices:
@@ -76,4 +78,5 @@ async def build_services(settings: Settings | None = None) -> BotServices:
         subscriptions=SubscriptionService(settings, provider),
         reminders=ReminderService(),
         digests=DigestService(settings),
+        tasks=TaskService(),
     )

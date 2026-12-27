@@ -39,6 +39,13 @@ from app.utils.reminder_text import (
     looks_like_reminder_request,
     strip_reminder_trigger,
 )
+from app.utils.task_text import (
+    PRIORITY_LABELS,
+    extract_task_directives,
+    looks_like_explicit_task_creation,
+    parse_priority_prefix,
+    strip_task_trigger,
+)
 from app.utils.text import split_message
 from app.utils.timeparse import format_local, parse_when, parse_when_prefix
 
@@ -545,6 +552,84 @@ async def _create_reminders_from_ai(
     return created, errors
 
 
+async def _create_tasks_from_ai(
+    db,
+    services: BotServices,
+    user: User,
+    user_text: str,
+    task_specs: list,
+) -> tuple[list, list[str]]:
+    """Create tasks parsed from the agent reply (or a simple fallback).
+
+    Returns ``(created_tasks, errors)``. Errors are user-facing strings.
+    """
+    created: list = []
+    errors: list[str] = []
+
+    async def _add_task(
+        title: str,
+        *,
+        priority: str = "medium",
+        due_at: datetime | None = None,
+        goal: str | None = None,
+        description: str | None = None,
+    ) -> None:
+        if not title:
+            errors.append("Пустое название задачи")
+            return
+        active = await services.tasks.count_active(db, user)
+        if active >= services.settings.task_max_per_user:
+            errors.append(
+                f"Достигнут лимит активных задач "
+                f"({services.settings.task_max_per_user})"
+            )
+            return
+        task = await services.tasks.create(
+            db,
+            user,
+            title,
+            description=description,
+            goal=goal,
+            priority=priority,
+            due_at=due_at,
+        )
+        created.append(task)
+
+    if task_specs:
+        for spec in task_specs:
+            due_at = None
+            if spec.due:
+                due_at = parse_when(spec.due, user.timezone)
+                if due_at is None:
+                    errors.append(
+                        f"Не удалось разобрать срок: {html.escape(spec.due)}"
+                    )
+                    continue
+            await _add_task(
+                spec.title,
+                priority=spec.priority,
+                due_at=due_at,
+                goal=spec.goal,
+                description=spec.description,
+            )
+        return created, errors
+
+    # Fallback: the agent did not emit TASK:, but the user clearly asked
+    # to create a task. Try the deterministic parser on the user's text.
+    if looks_like_explicit_task_creation(user_text):
+        remainder = strip_task_trigger(user_text)
+        priority, remainder = parse_priority_prefix(remainder)
+        parsed = parse_when_prefix(remainder, user.timezone)
+        due_at = None
+        title = remainder
+        if parsed is not None:
+            due_at, title = parsed
+        title = title.strip()
+        if title:
+            await _add_task(title, priority=priority, due_at=due_at)
+    return created, errors
+
+
 def _build_document_prompt(
     filename: str, extraction: DocumentExtraction, question: str
 ) -> str:
@@ -696,8 +781,12 @@ async def _process(
         if result.ok:
             raw_reply = result.text or ""
             reply_text, reminder_specs = extract_reminder_directives(raw_reply)
+            reply_text, task_specs = extract_task_directives(reply_text)
             created_reminders, reminder_errors = await _create_reminders_from_ai(
                 db, services, user, reminder_source, reminder_specs
+            )
+            created_tasks, task_errors = await _create_tasks_from_ai(
+                db, services, user, reminder_source, task_specs
             )
             await services.memory.save_message(db, user.id, "user", memory_text)
             await services.memory.save_message(db, user.id, "assistant", reply_text)
@@ -707,7 +796,12 @@ async def _process(
             if display_text:
                 for part in split_message(display_text):
                     await message.answer(part)
-            elif not created_reminders and not reminder_errors:
+            elif (
+                not created_reminders
+                and not reminder_errors
+                and not created_tasks
+                and not task_errors
+            ):
                 await message.answer("(пустой ответ)")
             sent_hashes: set[bytes] = set()
             file_refs, file_delivered = await _deliver_referenced_files(
@@ -756,6 +850,29 @@ async def _process(
             if reminder_errors:
                 await message.answer(
                     "⚠️ " + "\n".join(f"• {e}" for e in reminder_errors)
+                )
+            if created_tasks:
+                lines = ["📋 <b>Задачи созданы</b>"]
+                current_goal = None
+                for task in created_tasks:
+                    goal = (task.goal or "").strip() or None
+                    if goal and goal != current_goal:
+                        lines.append(f"\n🎯 <b>{html.escape(goal)}</b>")
+                        current_goal = goal
+                    elif goal is None:
+                        current_goal = None
+                    label = PRIORITY_LABELS.get(
+                        task.priority, PRIORITY_LABELS["medium"]
+                    )
+                    line = f"• {label} {html.escape(task.title)}"
+                    if task.due_at is not None:
+                        line += f" — до {format_local(task.due_at, user.timezone)}"
+                    lines.append(line)
+                lines.append("\nОткрыть задачи: /tasks")
+                await message.answer("\n".join(lines))
+            if task_errors:
+                await message.answer(
+                    "⚠️ " + "\n".join(f"• {e}" for e in task_errors)
                 )
         else:
             await message.answer(

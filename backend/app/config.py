@@ -130,6 +130,8 @@ class Settings(BaseSettings):
     digest_enabled: bool = True
     reminder_max_per_user: int = 50
     reminder_retention_days: int = 30
+    task_max_per_user: int = 200
+    task_retention_days: int = 30
 
     # --- Deployment metadata ---
     domain: str = "example.com"

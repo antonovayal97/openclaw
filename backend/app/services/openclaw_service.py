@@ -42,6 +42,10 @@ from app.utils.reminder_text import (
     build_reminder_directive,
     looks_like_reminder_request,
 )
+from app.utils.task_text import (
+    build_task_directive,
+    looks_like_task_request,
+)
 from app.utils.timeparse import as_utc, get_timezone
 
 logger = logging.getLogger(__name__)
@@ -345,6 +349,8 @@ class OpenClawService:
         )
         if looks_like_reminder_request(text):
             agent_text += f"\n\n{build_reminder_directive(user.timezone)}"
+        if looks_like_task_request(text):
+            agent_text += f"\n\n{build_task_directive(user.timezone)}"
 
         if images:
             content: object = [{"type": "text", "text": agent_text}]
