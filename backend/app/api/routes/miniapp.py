@@ -27,6 +27,7 @@ from app.security import validate_init_data
 from app.services.container import CoreServices
 from app.utils.recurrence import normalize_recurrence
 from app.utils.timeparse import as_utc, get_timezone, is_valid_timezone
+from app.utils.timezones import timezone_catalog
 
 logger = logging.getLogger(__name__)
 
@@ -176,6 +177,7 @@ async def get_me(
         ),
         "usage": usage,
         "plans": [_serialize_plan(p) for p in plans],
+        "timezones": timezone_catalog(),
         "features": {
             "stt": bool(settings.stt_api_key),
             "ocr": bool(settings.ocr_api_key),

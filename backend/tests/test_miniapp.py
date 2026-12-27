@@ -187,6 +187,12 @@ async def test_miniapp_me_creates_user_and_returns_profile(client):
     assert isinstance(body.get("usage"), dict)
     assert "features" in body
     assert "limits" in body
+    timezones = body.get("timezones")
+    assert isinstance(timezones, list)
+    timezone_values = {
+        item.get("value") for item in timezones if isinstance(item, dict)
+    }
+    assert {"UTC", "Europe/Moscow", "Asia/Tokyo"} <= timezone_values
 
     async with async_session_factory() as fresh:
         row = (

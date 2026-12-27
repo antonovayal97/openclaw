@@ -995,6 +995,104 @@ function buildHourOptions() {
   }
 }
 
+const FALLBACK_TIMEZONES = [
+  "UTC",
+  "Europe/Kaliningrad", "Europe/Moscow", "Europe/Samara",
+  "Asia/Yekaterinburg", "Asia/Omsk", "Asia/Novosibirsk",
+  "Asia/Krasnoyarsk", "Asia/Irkutsk", "Asia/Yakutsk",
+  "Asia/Vladivostok", "Asia/Magadan", "Asia/Kamchatka",
+  "Europe/London", "Europe/Berlin", "Europe/Paris", "Europe/Madrid",
+  "Europe/Rome", "Europe/Warsaw", "Europe/Kyiv", "Europe/Minsk",
+  "Europe/Istanbul", "Europe/Helsinki", "Europe/Stockholm",
+  "Asia/Almaty", "Asia/Tashkent", "Asia/Bishkek", "Asia/Yerevan",
+  "Asia/Tbilisi", "Asia/Baku", "Asia/Dubai", "Asia/Tehran",
+  "Asia/Karachi", "Asia/Kolkata", "Asia/Dhaka", "Asia/Bangkok",
+  "Asia/Singapore", "Asia/Shanghai", "Asia/Hong_Kong", "Asia/Seoul",
+  "Asia/Tokyo", "Asia/Jakarta", "Asia/Manila",
+  "Africa/Cairo", "Africa/Casablanca", "Africa/Lagos",
+  "Africa/Nairobi", "Africa/Johannesburg",
+  "America/New_York", "America/Chicago", "America/Denver",
+  "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu",
+  "America/Toronto", "America/Vancouver", "America/Mexico_City",
+  "America/Bogota", "America/Lima", "America/Santiago",
+  "America/Sao_Paulo", "America/Argentina/Buenos_Aires",
+  "Australia/Sydney", "Australia/Melbourne", "Australia/Brisbane",
+  "Australia/Perth", "Australia/Adelaide", "Pacific/Auckland",
+  "Pacific/Fiji",
+];
+
+function buildTimezoneOptions(currentValue) {
+  const sel = $("set-timezone");
+  if (!sel) return;
+  const catalog = state.me && Array.isArray(state.me.timezones)
+    ? state.me.timezones
+    : [];
+
+  let groups = [];
+  if (catalog.length) {
+    const byKey = new Map();
+    catalog.forEach((item) => {
+      if (!item || !item.value) return;
+      const key = item.group || "other";
+      let group = byKey.get(key);
+      if (!group) {
+        group = {
+          key: key,
+          label: item.group_label || "Другие",
+          items: [],
+        };
+        byKey.set(key, group);
+        groups.push(group);
+      }
+      group.items.push(item);
+    });
+  } else {
+    let names = FALLBACK_TIMEZONES;
+    try {
+      if (typeof Intl !== "undefined" && typeof Intl.supportedValuesOf === "function") {
+        const supported = Intl.supportedValuesOf("timeZone");
+        if (supported && supported.length) names = supported;
+      }
+    } catch (err) {
+      /* use static fallback */
+    }
+    groups = [{
+      key: "all",
+      label: "Часовые пояса",
+      items: names.map((name) => ({ value: name, label: name, offset: "" })),
+    }];
+  }
+
+  const selected = currentValue || "UTC";
+  const hasSelected = groups.some((group) =>
+    group.items.some((item) => item.value === selected)
+  );
+  if (!hasSelected) {
+    let other = groups.find((group) => group.key === "other");
+    if (!other) {
+      other = { key: "other", label: "Другие", items: [] };
+      groups.push(other);
+    }
+    other.items.push({ value: selected, label: selected, offset: "" });
+  }
+
+  sel.innerHTML = "";
+  groups.forEach((group) => {
+    const optgroup = document.createElement("optgroup");
+    optgroup.label = group.label;
+    group.items.forEach((item) => {
+      const opt = document.createElement("option");
+      opt.value = item.value;
+      const parts = [];
+      if (item.label && item.label !== item.value) parts.push(item.label);
+      if (item.offset) parts.push(item.offset);
+      opt.textContent = parts.length ? parts.join(" — ") : item.value;
+      optgroup.appendChild(opt);
+    });
+    sel.appendChild(optgroup);
+  });
+}
+
 function renderSettings() {
   const u = state.me && state.me.user;
   if (!u) return;
@@ -1003,7 +1101,10 @@ function renderSettings() {
   if (lang) lang.value = u.language_code === "en" ? "en" : "ru";
 
   const tz = $("set-timezone");
-  if (tz) tz.value = u.timezone || "UTC";
+  if (tz) {
+    buildTimezoneOptions(u.timezone || "UTC");
+    tz.value = u.timezone || "UTC";
+  }
 
   const digestEnabled = $("set-digest-enabled");
   if (digestEnabled) digestEnabled.checked = !!u.digest_enabled;

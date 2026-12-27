@@ -115,20 +115,19 @@
             </select>
           </label>
           <label class="field">Часовой пояс
-            <input id="set-timezone" type="text" list="tz-list" placeholder="Europe/Moscow">
+            <select id="set-timezone">
+              <option value="UTC">Всемирное время (UTC)</option>
+              <option value="Europe/Moscow">Москва (UTC+03:00)</option>
+              <option value="Europe/Berlin">Берлин (UTC+01:00)</option>
+              <option value="Europe/London">Лондон (UTC+00:00)</option>
+              <option value="Asia/Almaty">Алматы (UTC+05:00)</option>
+              <option value="Asia/Tashkent">Ташкент (UTC+05:00)</option>
+              <option value="Asia/Dubai">Дубай (UTC+04:00)</option>
+              <option value="America/New_York">Нью-Йорк (UTC-05:00)</option>
+              <option value="America/Los_Angeles">Лос-Анджелес (UTC-08:00)</option>
+              <option value="Asia/Tokyo">Токио (UTC+09:00)</option>
+            </select>
           </label>
-          <datalist id="tz-list">
-            <option value="UTC"></option>
-            <option value="Europe/Moscow"></option>
-            <option value="Europe/Berlin"></option>
-            <option value="Europe/London"></option>
-            <option value="Asia/Almaty"></option>
-            <option value="Asia/Tashkent"></option>
-            <option value="Asia/Dubai"></option>
-            <option value="America/New_York"></option>
-            <option value="America/Los_Angeles"></option>
-            <option value="Asia/Tokyo"></option>
-          </datalist>
           <label class="field checkbox-field">
             <input id="set-digest-enabled" type="checkbox">
             <span>Ежедневный дайджест</span>
