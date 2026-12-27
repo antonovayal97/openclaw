@@ -5,9 +5,11 @@ test_stt.py), so no network access is needed.
 """
 
 import json
+from types import SimpleNamespace
 
 import httpx
 
+from app.bot.handlers.video import _source_photo, _video_prompt
 from app.config import Settings
 from app.services.video_service import VideoService
 
@@ -368,3 +370,47 @@ async def test_invalid_duration_is_rejected():
 
     assert not result.ok
     assert result.error_code == "invalid_duration"
+
+
+# --- /video handler helpers ------------------------------------------------
+
+
+def test_video_prompt_from_text_and_caption():
+    assert _video_prompt(SimpleNamespace(text="/video кот", caption=None)) == "кот"
+    assert (
+        _video_prompt(SimpleNamespace(text=None, caption="/video@bot кот"))
+        == "кот"
+    )
+    assert _video_prompt(SimpleNamespace(text="/video", caption=None)) == ""
+    assert _video_prompt(SimpleNamespace(text=None, caption=None)) == ""
+
+
+def test_source_photo_prefers_attached_then_reply():
+    attached = [SimpleNamespace(file_id="small"), SimpleNamespace(file_id="large")]
+    replied = [SimpleNamespace(file_id="reply")]
+
+    assert (
+        _source_photo(
+            SimpleNamespace(
+                photo=attached,
+                reply_to_message=SimpleNamespace(photo=replied),
+            )
+        ).file_id
+        == "large"
+    )
+    assert (
+        _source_photo(
+            SimpleNamespace(
+                photo=[],
+                reply_to_message=SimpleNamespace(photo=replied),
+            )
+        ).file_id
+        == "reply"
+    )
+    assert (
+        _source_photo(
+            SimpleNamespace(photo=[], reply_to_message=SimpleNamespace(photo=[]))
+        )
+        is None
+    )
+    assert _source_photo(SimpleNamespace(photo=[], reply_to_message=None)) is None

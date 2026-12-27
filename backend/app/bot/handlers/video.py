@@ -1,19 +1,23 @@
 """/video — generate a short video through OpenRouter (heygen/heygen-video-1).
 
-Gating mirrors the chat handler: blocked check -> subscription -> monthly/daily
-limits -> rate limit -> parallel lock -> generation -> usage recording.
+Accepts a text prompt, optionally with a photo (attached to the command or
+replied to) used as the first frame. Gating mirrors the chat handler: blocked
+check -> subscription -> monthly/daily limits -> rate limit -> parallel lock ->
+generation -> usage recording.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import html
 import logging
 import time
+from io import BytesIO
 
 from aiogram import Router
 from aiogram.filters import Command
-from aiogram.types import BufferedInputFile, Message
+from aiogram.types import BufferedInputFile, Message, PhotoSize
 
 from app.bot.common import get_user_by_telegram, send_plans
 from app.bot.context import BotServices
@@ -23,21 +27,46 @@ logger = logging.getLogger(__name__)
 
 router = Router()
 
+# Used when the user sends a photo without a scene description: the default
+# video model requires a text prompt even for image-to-video.
+DEFAULT_IMAGE_PROMPT = "Плавное движение камеры, естественное освещение"
+
+
 def _video_usage(default_duration: int, max_duration: int) -> str:
     return (
         "🎬 <b>Генерация видео</b>\n\n"
         "Отправьте описание сцены после команды:\n"
         "<code>/video кот-астронавт идёт по Луне</code>\n\n"
+        "Можно приложить фото как первый кадр: отправьте фото с подписью "
+        "<code>/video описание сцены</code> или ответьте на фото командой "
+        "<code>/video описание сцены</code>.\n\n"
         f"Длительность: {default_duration} с (максимум {max_duration} с).\n"
         "Генерация занимает несколько минут — дождитесь ответа."
     )
 
 
+def _video_prompt(message: Message) -> str:
+    """Extract the scene description from a command message or its caption."""
+    text = message.text or message.caption or ""
+    parts = text.split(maxsplit=1)
+    return parts[1].strip() if len(parts) > 1 else ""
+
+
+def _source_photo(message: Message) -> PhotoSize | None:
+    """Photo attached to the command or to the message it replies to."""
+    if message.photo:
+        return message.photo[-1]
+    reply = message.reply_to_message
+    if reply is not None and reply.photo:
+        return reply.photo[-1]
+    return None
+
+
 @router.message(Command("video"))
 async def cmd_video(message: Message, services: BotServices) -> None:
-    parts = (message.text or "").split(maxsplit=1)
-    prompt = parts[1].strip() if len(parts) > 1 else ""
-    if not prompt:
+    prompt = _video_prompt(message)
+    photo = _source_photo(message)
+    if not prompt and photo is None:
         max_duration = max(1, services.settings.video_max_duration)
         default_duration = min(services.settings.video_duration, max_duration)
         await message.answer(_video_usage(default_duration, max_duration))
@@ -45,6 +74,15 @@ async def cmd_video(message: Message, services: BotServices) -> None:
     if not services.video.enabled:
         await message.answer("⚠️ Генерация видео не настроена.")
         return
+
+    if photo is not None:
+        max_bytes = services.settings.max_upload_mb * 1024 * 1024
+        if photo.file_size and photo.file_size > max_bytes:
+            await message.answer(
+                f"🖼 Изображение слишком большое "
+                f"(максимум {services.settings.max_upload_mb} МБ)."
+            )
+            return
 
     async with services.db_session_factory() as db:
         user = await get_user_by_telegram(db, message.from_user.id)
@@ -96,7 +134,27 @@ async def cmd_video(message: Message, services: BotServices) -> None:
         started = time.monotonic()
         try:
             await message.answer("🎬 Генерирую видео, это может занять несколько минут…")
-            result = await services.video.generate(prompt)
+            first_frame_url = None
+            if photo is not None:
+                try:
+                    tg_file = await message.bot.get_file(photo.file_id)
+                    buffer = BytesIO()
+                    await message.bot.download_file(tg_file.file_path, buffer)
+                except Exception:
+                    logger.exception("Failed to download photo for video generation")
+                    await message.answer(
+                        "⚠️ Не удалось загрузить изображение. Попробуйте ещё раз."
+                    )
+                    return
+                first_frame_url = (
+                    "data:image/jpeg;base64,"
+                    + base64.b64encode(buffer.getvalue()).decode()
+                )
+            if not prompt:
+                prompt = DEFAULT_IMAGE_PROMPT
+            result = await services.video.generate(
+                prompt, first_frame_url=first_frame_url
+            )
         finally:
             stop_event.set()
             await typing_task

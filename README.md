@@ -240,7 +240,7 @@ Secure), CSRF double-submit, rate limit логина.
 ## Telegram-бот
 
 Команды: `/start` `/help` `/plan` `/subscribe` `/usage` `/account` `/settings`
-`/support` `/cancel` `/remind` `/reminders` `/digest` `/timezone`. Главное меню:
+`/support` `/cancel` `/video` `/remind` `/reminders` `/digest` `/timezone`. Главное меню:
 🤖 Ассистент / 💳 Подписка / 📊 Использование / ⏰ Напоминания / ⚙️ Настройки /
 🆘 Поддержка.
 
