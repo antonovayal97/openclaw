@@ -21,9 +21,13 @@
 
     <main id="main">
       <section id="tab-chat" class="section section-chat active">
-        <div class="chat-toolbar">
-          <button id="video-open" class="chip hidden" type="button">🎬 Видео</button>
-          <button id="chat-refresh" class="chip" type="button">🔄 Обновить</button>
+        <div class="chat-toolbar" role="toolbar" aria-label="Действия в чате">
+          <button id="video-open" class="toolbar-btn accent hidden" type="button" aria-label="Сгенерировать видео" aria-haspopup="dialog" aria-controls="video-modal">
+            <span class="toolbar-icon" aria-hidden="true">🎬</span><span>Видео</span>
+          </button>
+          <button id="chat-refresh" class="toolbar-btn" type="button" aria-label="Обновить историю чата">
+            <span class="toolbar-icon" aria-hidden="true">🔄</span><span>Обновить</span>
+          </button>
         </div>
         <div id="chat-messages" class="messages" role="log" aria-live="polite" aria-label="Сообщения"></div>
         <div id="attachment-row" class="attachment-row hidden"></div>

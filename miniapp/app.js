@@ -1243,11 +1243,20 @@ function bindEvents() {
   const refreshBtn = $("chat-refresh");
   if (refreshBtn) {
     refreshBtn.addEventListener("click", async () => {
+      if (refreshBtn.disabled) return;
+      refreshBtn.disabled = true;
+      refreshBtn.classList.add("loading");
+      refreshBtn.setAttribute("aria-busy", "true");
+      haptic("light");
       try {
         await loadHistory();
         toast("История обновлена");
       } catch (err) {
         handleLoadError(err);
+      } finally {
+        refreshBtn.disabled = false;
+        refreshBtn.classList.remove("loading");
+        refreshBtn.removeAttribute("aria-busy");
       }
     });
   }

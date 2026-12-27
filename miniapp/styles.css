@@ -163,11 +163,39 @@ h2 {
 .chat-toolbar {
   flex: 0 0 auto;
   display: flex;
+  align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   flex-wrap: wrap;
   padding: 8px calc(12px + var(--safe-right)) 0 calc(12px + var(--safe-left));
 }
-.chat-toolbar .chip { padding: 6px 12px; font-size: 12px; }
+.toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--secondary-bg);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+.toolbar-btn:active { transform: scale(0.96); }
+.toolbar-btn:disabled { opacity: 0.55; cursor: default; transform: none; }
+.toolbar-btn.accent { color: var(--button); }
+.toolbar-btn .toolbar-icon {
+  display: inline-block;
+  font-size: 14px;
+  line-height: 1;
+}
+.toolbar-btn.loading .toolbar-icon { animation: spin 0.9s linear infinite; }
 
 .messages {
   flex: 1 1 auto;
@@ -797,6 +825,9 @@ h2 {
 @keyframes typing-pulse {
   0%, 100% { opacity: 0.55; }
   50% { opacity: 1; }
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
 }
 
 @media (prefers-reduced-motion: reduce) {
