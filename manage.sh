@@ -81,6 +81,19 @@ cmd_restart() {
   log "Done."
 }
 
+render_nginx_config() {
+  [[ -f .env ]] || return 0
+  local domain
+  domain="$(grep -E '^DOMAIN=' .env | tail -n1 | cut -d= -f2- | tr -d '"' | tr -d "'" | xargs)"
+  if [[ -z "$domain" ]]; then
+    warn "DOMAIN is not set in .env; nginx config was not rendered."
+    return 0
+  fi
+  sed "s/__DOMAIN__/${domain}/g" nginx/conf.d/clawsaas.conf.template \
+    > nginx/conf.d/clawsaas.conf
+  log "Rendered nginx config for ${domain}"
+}
+
 cmd_update() {
   require_root
   log "Updating ClawSaaS..."
@@ -91,12 +104,17 @@ cmd_update() {
     git pull --ff-only || warn "git pull failed; continuing with local files"
   fi
 
+  render_nginx_config
+
   log "Rebuilding backend image..."
   docker compose build backend
   log "Running migrations..."
   docker compose run --rm backend alembic upgrade head
   log "Restarting services..."
   docker compose up -d backend bot
+  # Recreate nginx so a changed compose volume/config (e.g. /app/ Mini App)
+  # is picked up; a plain restart does not re-read the compose file.
+  docker compose up -d --force-recreate nginx
 
   log "Updating OpenClaw..."
   sudo -u "$APP_USER" bash -lc 'export PATH="$HOME/.npm-global/bin:$PATH"; openclaw update' || warn "OpenClaw update failed"

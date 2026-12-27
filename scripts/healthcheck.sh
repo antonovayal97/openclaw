@@ -83,6 +83,7 @@ if [[ -f /etc/letsencrypt/live/*/fullchain.pem ]] 2>/dev/null || compgen -G '/et
   DOMAIN="$(grep -m1 '^DOMAIN=' .env 2>/dev/null | cut -d= -f2)"
   if [[ -n "$DOMAIN" ]]; then
     check "HTTPS https://$DOMAIN/api/health" curl -fsS --max-time 10 "https://$DOMAIN/api/health"
+    check "HTTPS https://$DOMAIN/app/ (Mini App)" curl -fsS --max-time 10 "https://$DOMAIN/app/"
   fi
 fi
 
