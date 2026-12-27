@@ -38,6 +38,17 @@ server {
 
     client_max_body_size 25m;
 
+    # Telegram Mini App API (chat/video can take minutes)
+    location /api/miniapp/ {
+        limit_req zone=api_zone burst=20 nodelay;
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 960s;
+    }
+
     # Backend API (rate-limited)
     location /api/ {
         limit_req zone=api_zone burst=20 nodelay;
@@ -59,6 +70,25 @@ server {
         alias /srv/clawsaas/admin/;
         index index.html;
         try_files $uri $uri/ /admin/index.html;
+    }
+
+    # Redirect /app -> /app/ (location /app/ requires trailing slash)
+    location = /app {
+        return 301 /app/;
+    }
+
+    # Telegram Mini App (static SPA, embeddable in Telegram Web iframe)
+    location /app/ {
+        alias /srv/clawsaas/miniapp/;
+        index index.html;
+        try_files $uri $uri/ /app/index.html;
+        # add_header in a location cancels parent inheritance, so re-add the
+        # security headers here. No X-Frame-Options DENY: Telegram Web embeds
+        # Mini Apps in an iframe.
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy strict-origin-when-cross-origin always;
+        add_header Content-Security-Policy "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org" always;
     }
 
     # Payment checkout pages (stub provider)

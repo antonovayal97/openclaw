@@ -29,6 +29,7 @@ class Settings(BaseSettings):
 
     # --- Telegram ---
     telegram_bot_token: str = ""
+    miniapp_init_data_max_age_seconds: int = 86400
 
     # --- OpenClaw Gateway ---
     # Loopback-only. The gateway token is an operator-level secret.

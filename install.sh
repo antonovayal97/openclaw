@@ -151,7 +151,7 @@ chmod 700 "$BACKUP_DIR"
 if [[ "$PROJECT_DIR" != "$INSTALL_DIR" ]]; then
   log "Copying project to $INSTALL_DIR..."
   rsync -a --exclude '.env' --exclude 'backups/' --exclude 'data/' \
-    --exclude '__pycache__/' --exclude '.git/' \
+    --exclude '__pycache__/' --exclude '.git/' --exclude '.venv/' \
     "$PROJECT_DIR"/ "$INSTALL_DIR"/
 fi
 chown -R "$APP_USER:$APP_USER" "$INSTALL_DIR" 2>/dev/null || true

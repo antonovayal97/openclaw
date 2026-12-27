@@ -1,0 +1,46 @@
+"""Pydantic schemas for the Telegram Mini App API."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+
+class ChatRequest(BaseModel):
+    text: str = ""
+    images: list[str] = Field(default_factory=list)
+    audio_base64: str | None = None
+    audio_mime: str | None = None
+    document_base64: str | None = None
+    document_name: str | None = None
+    document_mime: str | None = None
+
+
+class TaskCreateRequest(BaseModel):
+    title: str
+    priority: str = "medium"
+    due_at_local: str | None = None
+    goal: str | None = None
+    description: str | None = None
+
+
+class ReminderCreateRequest(BaseModel):
+    text: str
+    due_at_local: str
+
+
+class CheckoutRequest(BaseModel):
+    plan_code: str
+
+
+class SettingsUpdateRequest(BaseModel):
+    language_code: str | None = None
+    timezone: str | None = None
+    digest_enabled: bool | None = None
+    digest_frequency: str | None = None
+    digest_hour: int | None = None
+    personal_instructions: str | None = None
+
+
+class VideoRequest(BaseModel):
+    prompt: str
+    image: str | None = None

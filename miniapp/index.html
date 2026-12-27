@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <title>ClawSaaS</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="no-tg" class="no-tg hidden">
+    <div id="no-tg-text">Откройте приложение через Telegram</div>
+  </div>
+
+  <div id="app" class="hidden">
+    <header class="topbar">
+      <div class="brand">🦞 ClawSaaS</div>
+      <div id="username" class="username"></div>
+    </header>
+
+    <main id="main">
+      <section id="tab-chat" class="section section-chat active">
+        <div class="chat-toolbar">
+          <button id="video-open" class="chip hidden" type="button">🎬 Видео</button>
+          <button id="chat-refresh" class="chip" type="button">🔄 Обновить</button>
+        </div>
+        <div id="chat-messages" class="messages"></div>
+        <div id="attachment-row" class="attachment-row hidden"></div>
+        <form id="chat-form" class="composer" autocomplete="off">
+          <input id="file-input" type="file" class="hidden" accept="image/*,audio/*,.pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.json">
+          <button id="attach-btn" class="composer-btn" type="button" aria-label="Прикрепить файл">📎</button>
+          <textarea id="chat-input" class="chat-input" rows="1" placeholder="Сообщение…"></textarea>
+          <button id="send-btn" class="composer-btn send" type="submit" aria-label="Отправить">➤</button>
+        </form>
+      </section>
+
+      <section id="tab-tasks" class="section">
+        <div class="chips" id="task-filters">
+          <button class="chip active" type="button" data-view="all">Все</button>
+          <button class="chip" type="button" data-view="today">Сегодня</button>
+          <button class="chip" type="button" data-view="week">Неделя</button>
+          <button class="chip" type="button" data-view="goals">Цели</button>
+        </div>
+
+        <form id="task-form" class="card form-card" autocomplete="off">
+          <h3>Новая задача</h3>
+          <label class="field">Название
+            <input id="task-title" type="text" required placeholder="Что нужно сделать?">
+          </label>
+          <div class="row">
+            <label class="field">Приоритет
+              <select id="task-priority">
+                <option value="low">Низкий</option>
+                <option value="medium" selected>Средний</option>
+                <option value="high">Высокий</option>
+                <option value="urgent">Срочный</option>
+              </select>
+            </label>
+            <label class="field">Срок
+              <input id="task-due" type="datetime-local">
+            </label>
+          </div>
+          <label class="field">Цель
+            <input id="task-goal" type="text" placeholder="Например, запуск проекта">
+          </label>
+          <button class="btn primary" type="submit">Добавить задачу</button>
+        </form>
+
+        <div id="goals-list" class="list"></div>
+        <div id="tasks-list" class="list"></div>
+      </section>
+
+      <section id="tab-reminders" class="section">
+        <form id="reminder-form" class="card form-card" autocomplete="off">
+          <h3>Новое напоминание</h3>
+          <label class="field">Текст
+            <input id="reminder-text" type="text" required placeholder="О чём напомнить?">
+          </label>
+          <label class="field">Когда
+            <input id="reminder-due" type="datetime-local" required>
+          </label>
+          <button class="btn primary" type="submit">Добавить напоминание</button>
+        </form>
+
+        <div id="reminders-list" class="list"></div>
+      </section>
+
+      <section id="tab-subscription" class="section">
+        <div id="subscription-card"></div>
+        <div id="usage-card"></div>
+        <h2>Тарифы</h2>
+        <div id="plans-list" class="list"></div>
+        <div id="support-card"></div>
+      </section>
+
+      <section id="tab-settings" class="section">
+        <form id="settings-form" class="card form-card" autocomplete="off">
+          <h3>Настройки</h3>
+          <label class="field">Язык
+            <select id="set-language">
+              <option value="ru">Русский</option>
+              <option value="en">English</option>
+            </select>
+          </label>
+          <label class="field">Часовой пояс
+            <input id="set-timezone" type="text" list="tz-list" placeholder="Europe/Moscow">
+          </label>
+          <datalist id="tz-list">
+            <option value="UTC"></option>
+            <option value="Europe/Moscow"></option>
+            <option value="Europe/Berlin"></option>
+            <option value="Europe/London"></option>
+            <option value="Asia/Almaty"></option>
+            <option value="Asia/Tashkent"></option>
+            <option value="Asia/Dubai"></option>
+            <option value="America/New_York"></option>
+            <option value="America/Los_Angeles"></option>
+            <option value="Asia/Tokyo"></option>
+          </datalist>
+          <label class="field checkbox-field">
+            <input id="set-digest-enabled" type="checkbox">
+            <span>Ежедневный дайджест</span>
+          </label>
+          <div class="row">
+            <label class="field">Частота
+              <select id="set-digest-frequency">
+                <option value="daily">Ежедневно</option>
+                <option value="weekly">Еженедельно</option>
+              </select>
+            </label>
+            <label class="field">Час
+              <select id="set-digest-hour"></select>
+            </label>
+          </div>
+          <label class="field">Личные инструкции
+            <textarea id="set-instructions" rows="4" placeholder="Как ассистенту общаться с вами"></textarea>
+          </label>
+          <button class="btn primary" type="submit">Сохранить</button>
+        </form>
+
+        <div class="card danger-zone">
+          <h3>История и аккаунт</h3>
+          <button id="clear-history" class="btn" type="button">Очистить историю</button>
+          <button id="delete-account" class="btn danger" type="button">Удалить аккаунт</button>
+        </div>
+      </section>
+    </main>
+
+    <nav class="tabbar" id="tabbar">
+      <button class="tab-btn active" type="button" data-tab="chat"><span class="tab-icon">💬</span><span>Чат</span></button>
+      <button class="tab-btn" type="button" data-tab="tasks"><span class="tab-icon">✅</span><span>Задачи</span></button>
+      <button class="tab-btn" type="button" data-tab="reminders"><span class="tab-icon">⏰</span><span>Напоминания</span></button>
+      <button class="tab-btn" type="button" data-tab="subscription"><span class="tab-icon">💳</span><span>Подписка</span></button>
+      <button class="tab-btn" type="button" data-tab="settings"><span class="tab-icon">⚙️</span><span>Настройки</span></button>
+    </nav>
+  </div>
+
+  <div id="video-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="video-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="video-modal-title">🎬 Генерация видео</h3>
+        <button id="video-close" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+      </div>
+      <label class="field">Описание видео
+        <textarea id="video-prompt" rows="3" placeholder="Опишите, что должно быть на видео"></textarea>
+      </label>
+      <label class="field">Изображение (необязательно)
+        <input id="video-image" type="file" accept="image/*">
+      </label>
+      <div id="video-status" class="muted small"></div>
+      <button id="video-generate" class="btn primary" type="button">Сгенерировать</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

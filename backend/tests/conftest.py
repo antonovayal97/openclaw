@@ -22,6 +22,10 @@ os.environ["PAYMENT_STUB_SECRET"] = "stub-secret"
 os.environ["ENVIRONMENT"] = "development"
 os.environ["BOT_RATE_LIMIT_PER_MINUTE"] = "100"
 os.environ["OPENCLAW_GATEWAY_URL"] = "http://127.0.0.1:1"  # unreachable on purpose
+# Telegram Mini App initData is validated against the bot token. Give tests a
+# deterministic token unless the host environment already provides one.
+if not os.environ.get("TELEGRAM_BOT_TOKEN"):
+    os.environ["TELEGRAM_BOT_TOKEN"] = "123456:TEST-BOT-TOKEN"
 # Keep OpenClaw state/workspace inside the temp dir so tests never touch the
 # host's ~/.openclaw and per-user agent provisioning is isolated per run.
 os.environ["OPENCLAW_STATE_DIR"] = f"{_TMP_DIR}/openclaw"

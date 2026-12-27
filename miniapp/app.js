@@ -1,0 +1,1248 @@
+/* ClawSaaS Telegram Mini App */
+"use strict";
+
+const API_BASE = "/api/miniapp";
+
+const state = {
+  tg: null,
+  me: null,
+  history: [],
+  tasks: [],
+  goals: [],
+  taskView: "all",
+  reminders: [],
+  attachment: null,
+  sending: false,
+  generatingVideo: false,
+  settingsDirty: false,
+  activeTab: "chat",
+  blocked: false,
+};
+
+class ApiError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status || 0;
+  }
+}
+
+const PRIORITY_META = {
+  low: { emoji: "🟢", label: "Низкий" },
+  medium: { emoji: "🟡", label: "Средний" },
+  high: { emoji: "🟠", label: "Высокий" },
+  urgent: { emoji: "🔴", label: "Срочный" },
+};
+
+function $(id) {
+  return document.getElementById(id);
+}
+
+function esc(value) {
+  return String(value == null ? "" : value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function isSafeDataUrl(url, prefixes) {
+  if (typeof url !== "string") return false;
+  const value = url.trim().toLowerCase();
+  return prefixes.some((p) => value.indexOf(p) === 0);
+}
+
+function isSafeUrl(url) {
+  if (typeof url !== "string") return false;
+  const value = url.trim();
+  return /^https?:\/\//i.test(value) || value.indexOf("/") === 0;
+}
+
+function fmtDate(iso) {
+  if (!iso) return "—";
+  const raw = String(iso);
+  let normalized = raw;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    normalized = raw + "T00:00:00Z";
+  } else if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)) {
+    normalized = raw + "Z";
+  }
+  const date = new Date(normalized);
+  if (isNaN(date.getTime())) return raw;
+  const tz = (state.me && state.me.user && state.me.user.timezone) || "UTC";
+  const opts = {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  };
+  try {
+    return new Intl.DateTimeFormat("ru-RU", Object.assign({ timeZone: tz }, opts)).format(date);
+  } catch (err) {
+    try {
+      return new Intl.DateTimeFormat("ru-RU", opts).format(date);
+    } catch (err2) {
+      return raw;
+    }
+  }
+}
+
+function fmtPrice(cents, currency) {
+  const value = ((Number(cents) || 0) / 100).toFixed(2);
+  return value + " " + (currency || "EUR");
+}
+
+function priorityMeta(priority) {
+  return PRIORITY_META[priority] || PRIORITY_META.medium;
+}
+
+let toastTimer = null;
+function toast(message, kind) {
+  const el = $("toast");
+  if (!el) return;
+  el.textContent = message || "";
+  el.className = "toast show" + (kind === "error" ? " toast-error" : "");
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el.className = "toast";
+  }, 3200);
+}
+
+function confirmDialog(message) {
+  return new Promise((resolve) => {
+    if (state.tg && typeof state.tg.showConfirm === "function") {
+      try {
+        state.tg.showConfirm(message, (ok) => resolve(!!ok));
+        return;
+      } catch (err) {
+        /* fall through */
+      }
+    }
+    resolve(window.confirm(message));
+  });
+}
+
+function readFileAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Не удалось прочитать файл"));
+    reader.readAsDataURL(file);
+  });
+}
+
+function autoGrow(el) {
+  el.style.height = "auto";
+  el.style.height = Math.min(el.scrollHeight, 120) + "px";
+}
+
+async function api(path, options) {
+  const opts = options || {};
+  const method = opts.method || "GET";
+  const json = opts.json !== undefined ? opts.json : null;
+  const headers = {
+    "X-Telegram-Init-Data": state.tg ? state.tg.initData : "",
+  };
+  let body;
+  if (json !== null) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(json);
+  }
+
+  let res;
+  try {
+    res = await fetch(API_BASE + path, { method, headers, body });
+  } catch (err) {
+    throw new ApiError("Нет соединения с сервером", 0);
+  }
+
+  if (res.status === 401 || res.status === 403) {
+    showBlocked("Доступ запрещён. Откройте приложение через Telegram.");
+    throw new ApiError("Доступ запрещён", res.status);
+  }
+
+  let data = null;
+  const raw = await res.text();
+  if (raw) {
+    try {
+      data = JSON.parse(raw);
+    } catch (err) {
+      data = null;
+    }
+  }
+
+  if (!res.ok) {
+    let detail = res.statusText || "Ошибка запроса";
+    if (data) {
+      const d = data.detail != null ? data.detail : data.error;
+      if (typeof d === "string" && d) detail = d;
+      else if (d != null) detail = JSON.stringify(d);
+    }
+    throw new ApiError(detail, res.status);
+  }
+
+  return data;
+}
+
+function handleLoadError(err) {
+  if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+  toast((err && err.message) || "Ошибка загрузки", "error");
+}
+
+function showBlocked(message) {
+  state.blocked = true;
+  const app = $("app");
+  if (app) app.classList.add("hidden");
+  const noTg = $("no-tg");
+  const text = $("no-tg-text");
+  if (text) text.textContent = message || "Откройте приложение через Telegram";
+  if (noTg) noTg.classList.remove("hidden");
+}
+
+async function loadMe() {
+  const me = await api("/me");
+  state.me = me;
+  if (me && me.app_name) document.title = me.app_name;
+  renderUser();
+  renderSubscription();
+  renderChatTools();
+}
+
+function renderUser() {
+  const el = $("username");
+  if (!el) return;
+  const u = state.me && state.me.user;
+  const tgUser = state.tg && state.tg.initDataUnsafe && state.tg.initDataUnsafe.user;
+  let name = "";
+  if (u && u.username) name = "@" + u.username;
+  else if (tgUser && tgUser.username) name = "@" + tgUser.username;
+  else if (tgUser && tgUser.first_name) name = tgUser.first_name;
+  else if (u && u.telegram_id) name = String(u.telegram_id);
+  el.textContent = name;
+}
+
+function renderChatTools() {
+  const videoBtn = $("video-open");
+  if (!videoBtn) return;
+  const enabled = !!(state.me && state.me.features && state.me.features.video);
+  videoBtn.classList.toggle("hidden", !enabled);
+}
+
+async function loadHistory() {
+  const data = await api("/history?limit=50");
+  state.history = (data && data.messages) || [];
+  renderHistory();
+}
+
+function renderHistory() {
+  const list = $("chat-messages");
+  if (!list) return;
+  list.innerHTML = "";
+  if (!state.history.length) {
+    const empty = document.createElement("div");
+    empty.className = "msg-empty";
+    empty.textContent = "Напишите сообщение, чтобы начать общение с ассистентом.";
+    list.appendChild(empty);
+    return;
+  }
+  for (const m of state.history) {
+    appendMsg({
+      role: m.role === "user" ? "user" : "assistant",
+      text: m.content || "",
+      scroll: false,
+    });
+  }
+  scrollChat();
+}
+
+function appendMsg(opts) {
+  const o = opts || {};
+  const role = o.role || "assistant";
+  const text = o.text || "";
+  const images = o.images || [];
+  const files = o.files || [];
+  const video = o.video || null;
+  const system = !!o.system;
+  const isError = !!o.error;
+  const scroll = o.scroll !== false;
+
+  const list = $("chat-messages");
+  if (!list) return null;
+  const empty = list.querySelector(".msg-empty");
+  if (empty) empty.remove();
+
+  const wrap = document.createElement("div");
+  wrap.className = "msg " + (system ? "msg-system" : role === "user" ? "msg-user" : "msg-assistant");
+  if (isError) wrap.classList.add("msg-error");
+
+  const bubble = document.createElement("div");
+  bubble.className = "bubble";
+
+  if (text) {
+    const t = document.createElement("div");
+    t.className = "msg-text";
+    t.textContent = text;
+    bubble.appendChild(t);
+  }
+
+  for (const img of images) {
+    if (!isSafeDataUrl(img, ["data:image/"]) && !isSafeUrl(img)) continue;
+    const el = document.createElement("img");
+    el.className = "msg-img";
+    el.src = img;
+    el.alt = "Изображение";
+    el.loading = "lazy";
+    bubble.appendChild(el);
+  }
+
+  for (const f of files) {
+    if (!f || f.is_image) continue;
+    if (!isSafeDataUrl(f.data_url, ["data:application/", "data:text/", "data:image/"])) continue;
+    const a = document.createElement("a");
+    a.className = "msg-file";
+    a.href = f.data_url;
+    a.download = f.name || "file";
+    a.textContent = "📎 " + (f.name || "Файл");
+    bubble.appendChild(a);
+  }
+
+  if (video && isSafeDataUrl(video, ["data:video/"])) {
+    const v = document.createElement("video");
+    v.className = "msg-video";
+    v.controls = true;
+    v.playsInline = true;
+    v.preload = "metadata";
+    v.src = video;
+    bubble.appendChild(v);
+  }
+
+  if (!bubble.childNodes.length) return null;
+  wrap.appendChild(bubble);
+  list.appendChild(wrap);
+  if (scroll) scrollChat();
+  return wrap;
+}
+
+function appendSystem(text, isError) {
+  return appendMsg({ system: true, text: text, error: !!isError });
+}
+
+function scrollChat() {
+  const list = $("chat-messages");
+  if (!list) return;
+  list.scrollTop = list.scrollHeight;
+}
+
+function showTyping() {
+  const list = $("chat-messages");
+  if (!list || $("chat-typing")) return;
+  const empty = list.querySelector(".msg-empty");
+  if (empty) empty.remove();
+  const el = document.createElement("div");
+  el.id = "chat-typing";
+  el.className = "msg msg-assistant";
+  const b = document.createElement("div");
+  b.className = "bubble typing-bubble";
+  b.textContent = "Ассистент печатает…";
+  el.appendChild(b);
+  list.appendChild(el);
+  scrollChat();
+}
+
+function hideTyping() {
+  const el = $("chat-typing");
+  if (el) el.remove();
+}
+
+function setComposerDisabled(disabled) {
+  const input = $("chat-input");
+  const send = $("send-btn");
+  const attach = $("attach-btn");
+  if (input) input.disabled = disabled;
+  if (send) send.disabled = disabled;
+  if (attach) attach.disabled = disabled;
+}
+
+function renderAttachment() {
+  const row = $("attachment-row");
+  if (!row) return;
+  row.innerHTML = "";
+  const att = state.attachment;
+  if (!att) {
+    row.classList.add("hidden");
+    return;
+  }
+  row.classList.remove("hidden");
+
+  const chip = document.createElement("div");
+  chip.className = "attachment-chip";
+
+  const icon = att.kind === "image" ? "🖼️" : att.kind === "audio" ? "🎤" : "📎";
+  const label = document.createElement("span");
+  label.className = "attachment-name";
+  label.textContent = icon + " " + (att.name || "файл");
+
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "attachment-remove";
+  remove.setAttribute("aria-label", "Убрать вложение");
+  remove.textContent = "✕";
+  remove.addEventListener("click", () => {
+    state.attachment = null;
+    renderAttachment();
+  });
+
+  chip.appendChild(label);
+  chip.appendChild(remove);
+  row.appendChild(chip);
+}
+
+async function onFileSelected(event) {
+  const input = event.target;
+  const file = input.files && input.files[0];
+  input.value = "";
+  if (!file) return;
+
+  const maxMb = (state.me && state.me.limits && state.me.limits.max_upload_mb) || 20;
+  if (file.size > maxMb * 1024 * 1024) {
+    toast("Файл больше " + maxMb + " МБ", "error");
+    return;
+  }
+
+  try {
+    const dataUrl = await readFileAsDataURL(file);
+    const comma = dataUrl.indexOf(",");
+    const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : "";
+    let kind = "document";
+    if (file.type.indexOf("image/") === 0) kind = "image";
+    else if (file.type.indexOf("audio/") === 0) kind = "audio";
+
+    state.attachment = {
+      kind: kind,
+      dataUrl: dataUrl,
+      base64: base64,
+      name: file.name || (kind === "audio" ? "audio" : "file"),
+      mime: file.type || (kind === "audio" ? "audio/ogg" : "application/octet-stream"),
+    };
+    renderAttachment();
+  } catch (err) {
+    toast("Не удалось прочитать файл", "error");
+  }
+}
+
+async function sendChat() {
+  if (state.sending || state.blocked) return;
+  const input = $("chat-input");
+  if (!input) return;
+
+  let text = input.value.trim();
+  const att = state.attachment;
+  if (!text && !att) return;
+
+  const payload = { text: text };
+  const userImages = [];
+  let userText = text;
+
+  if (att) {
+    if (att.kind === "image") {
+      payload.images = [att.dataUrl];
+      userImages.push(att.dataUrl);
+      if (!text) {
+        text = "Опиши, что на изображении.";
+        payload.text = text;
+        userText = text;
+      }
+    } else if (att.kind === "audio") {
+      payload.audio_base64 = att.base64;
+      payload.audio_mime = att.mime || "audio/ogg";
+      if (!userText) userText = "🎤 Голосовое сообщение";
+    } else {
+      payload.document_base64 = att.base64;
+      payload.document_name = att.name;
+      payload.document_mime = att.mime || "application/octet-stream";
+      if (!userText) userText = "📎 " + att.name;
+    }
+  }
+
+  state.sending = true;
+  setComposerDisabled(true);
+  appendMsg({ role: "user", text: userText, images: userImages });
+  input.value = "";
+  input.style.height = "";
+  state.attachment = null;
+  renderAttachment();
+  showTyping();
+
+  try {
+    const data = await api("/chat", { method: "POST", json: payload });
+    hideTyping();
+
+    if (data && data.ok) {
+      appendMsg({
+        role: "assistant",
+        text: data.reply || "",
+        images: data.images || [],
+        files: data.files || [],
+      });
+
+      for (const r of data.created_reminders || []) {
+        appendSystem(
+          "⏰ Напоминание создано: " + (r.text || "") + (r.due_at ? " — " + fmtDate(r.due_at) : "")
+        );
+      }
+      for (const t of data.created_tasks || []) {
+        appendSystem("✅ Задача создана: " + (t.title || ""));
+      }
+      for (const e of data.errors || []) {
+        if (e) appendSystem("⚠️ " + e, true);
+      }
+
+      const hasTasks = (data.created_tasks || []).length > 0;
+      const hasReminders = (data.created_reminders || []).length > 0;
+      const refreshes = [loadMe().catch(() => {})];
+      if (hasTasks) refreshes.push(loadTasks().catch(() => {}));
+      if (hasReminders) refreshes.push(loadReminders().catch(() => {}));
+      await Promise.all(refreshes);
+    } else {
+      appendSystem((data && data.error) || "Не удалось получить ответ", true);
+    }
+  } catch (err) {
+    hideTyping();
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    appendSystem((err && err.message) || "Ошибка отправки", true);
+  } finally {
+    state.sending = false;
+    setComposerDisabled(false);
+    if (!state.blocked) input.focus();
+  }
+}
+
+function openVideoModal() {
+  if (!state.me || !state.me.features || !state.me.features.video) return;
+  $("video-prompt").value = "";
+  $("video-image").value = "";
+  $("video-status").textContent = "";
+  $("video-modal").classList.remove("hidden");
+}
+
+function closeVideoModal() {
+  if (state.generatingVideo) return;
+  $("video-modal").classList.add("hidden");
+}
+
+async function generateVideo() {
+  if (state.generatingVideo) return;
+  const prompt = $("video-prompt").value.trim();
+  const fileInput = $("video-image");
+  const file = fileInput.files && fileInput.files[0];
+  if (!prompt && !file) {
+    $("video-status").textContent = "Опишите видео или прикрепите изображение.";
+    return;
+  }
+
+  const status = $("video-status");
+  const btn = $("video-generate");
+  state.generatingVideo = true;
+  btn.disabled = true;
+  status.textContent = "Генерация видео… Это может занять несколько минут.";
+
+  try {
+    let image = null;
+    if (file) {
+      const maxMb = (state.me && state.me.limits && state.me.limits.max_upload_mb) || 20;
+      if (file.size > maxMb * 1024 * 1024) {
+        throw new Error("Файл больше " + maxMb + " МБ");
+      }
+      image = await readFileAsDataURL(file);
+    }
+
+    const data = await api("/video", { method: "POST", json: { prompt: prompt, image: image } });
+
+    if (data && data.ok && data.video) {
+      const mime = data.mime || "video/mp4";
+      const src = data.video.indexOf("data:") === 0
+        ? data.video
+        : "data:" + mime + ";base64," + data.video;
+      if (!isSafeDataUrl(src, ["data:video/"])) {
+        throw new Error("Некорректный формат видео");
+      }
+      appendMsg({
+        role: "assistant",
+        text: prompt ? "🎬 " + prompt : "🎬 Видео",
+        video: src,
+      });
+      $("video-modal").classList.add("hidden");
+      toast("Видео готово");
+    } else {
+      const msg = (data && data.error) || "Не удалось сгенерировать видео";
+      status.textContent = msg;
+      appendSystem("🎬 " + msg, true);
+    }
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    const msg = (err && err.message) || "Ошибка генерации видео";
+    status.textContent = msg;
+    appendSystem("🎬 " + msg, true);
+  } finally {
+    state.generatingVideo = false;
+    btn.disabled = false;
+  }
+}
+
+async function loadTasks() {
+  const view = state.taskView || "all";
+  const data = await api("/tasks?view=" + encodeURIComponent(view));
+  state.tasks = (data && data.tasks) || [];
+  state.goals = (data && data.goals) || [];
+  renderTasks();
+}
+
+function renderTasks() {
+  const goalsEl = $("goals-list");
+  const listEl = $("tasks-list");
+  if (!goalsEl || !listEl) return;
+  goalsEl.innerHTML = "";
+  listEl.innerHTML = "";
+
+  if (state.taskView === "goals" && state.goals.length) {
+    for (const g of state.goals) {
+      const total = Number(g.total) || 0;
+      const done = Number(g.done) || 0;
+      const active = Number(g.active) || 0;
+      const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+
+      const card = document.createElement("div");
+      card.className = "card goal-card";
+      card.innerHTML =
+        '<div class="goal-head">' +
+          '<div class="goal-name">' + esc(g.goal || "Без цели") + "</div>" +
+          '<div class="goal-count">' + done + "/" + total + "</div>" +
+        "</div>" +
+        '<div class="goal-bar"><div style="width:' + pct + '%"></div></div>' +
+        '<div class="task-meta"><span>Выполнено: ' + done + "</span><span>В работе: " + active + "</span></div>";
+      goalsEl.appendChild(card);
+    }
+  }
+
+  if (!state.tasks.length) {
+    if (!(state.taskView === "goals" && state.goals.length)) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = state.taskView === "goals"
+        ? "Целей пока нет. Добавьте задачу с целью."
+        : "Задач нет. Добавьте первую задачу выше.";
+      listEl.appendChild(empty);
+    }
+    return;
+  }
+
+  for (const t of state.tasks) {
+    listEl.appendChild(renderTaskCard(t));
+  }
+}
+
+function renderTaskCard(task) {
+  const card = document.createElement("div");
+  card.className = "task-card";
+
+  const pm = priorityMeta(task.priority);
+  const done = task.status === "done" || task.status === "completed";
+
+  const meta = [];
+  if (task.goal) meta.push("🎯 " + esc(task.goal));
+  if (task.due_at) meta.push("📅 " + esc(fmtDate(task.due_at)));
+  if (done) meta.push("✅ Готово");
+
+  card.innerHTML =
+    '<div class="task-head">' +
+      '<div class="task-title' + (done ? " done" : "") + '">' + esc(task.title || "Без названия") + "</div>" +
+      '<span class="badge priority-' + esc(task.priority || "medium") + '">' + pm.emoji + " " + esc(pm.label) + "</span>" +
+    "</div>" +
+    (meta.length
+      ? '<div class="task-meta">' + meta.map((m) => "<span>" + m + "</span>").join("") + "</div>"
+      : "") +
+    '<div class="task-actions">' +
+      (done
+        ? ""
+        : '<button class="icon-btn" type="button" data-action="complete" data-id="' + esc(task.id) + '" aria-label="Выполнить">✅</button>') +
+      '<button class="icon-btn" type="button" data-action="priority" data-id="' + esc(task.id) + '" aria-label="Сменить приоритет">🔥</button>' +
+      '<button class="icon-btn" type="button" data-action="delete" data-id="' + esc(task.id) + '" aria-label="Удалить">🗑</button>' +
+    "</div>";
+  return card;
+}
+
+async function onTasksListClick(event) {
+  const btn = event.target.closest("button[data-action]");
+  if (!btn) return;
+  const id = btn.getAttribute("data-id");
+  const action = btn.getAttribute("data-action");
+  if (!id || !action) return;
+
+  btn.disabled = true;
+  try {
+    if (action === "complete") {
+      await api("/tasks/" + encodeURIComponent(id) + "/complete", { method: "POST" });
+    } else if (action === "priority") {
+      await api("/tasks/" + encodeURIComponent(id) + "/priority", { method: "POST" });
+    } else if (action === "delete") {
+      await api("/tasks/" + encodeURIComponent(id), { method: "DELETE" });
+    }
+    await loadTasks();
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    toast((err && err.message) || "Ошибка", "error");
+    btn.disabled = false;
+  }
+}
+
+async function onTaskSubmit(event) {
+  event.preventDefault();
+  const titleEl = $("task-title");
+  const title = titleEl.value.trim();
+  if (!title) {
+    toast("Введите название задачи", "error");
+    titleEl.focus();
+    return;
+  }
+
+  const due = $("task-due").value;
+  const goal = $("task-goal").value.trim();
+  const priority = $("task-priority").value;
+  const btn = event.submitter || event.target.querySelector('button[type="submit"]');
+  if (btn) btn.disabled = true;
+
+  try {
+    const data = await api("/tasks", {
+      method: "POST",
+      json: {
+        title: title,
+        priority: priority,
+        due_at_local: due || null,
+        goal: goal || null,
+      },
+    });
+    if (data && data.ok) {
+      event.target.reset();
+      $("task-priority").value = "medium";
+      await loadTasks();
+      toast("Задача добавлена");
+    } else {
+      toast((data && data.error) || "Не удалось создать задачу", "error");
+    }
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    toast((err && err.message) || "Ошибка", "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function loadReminders() {
+  const data = await api("/reminders");
+  state.reminders = (data && data.reminders) || [];
+  renderReminders();
+}
+
+function renderReminders() {
+  const list = $("reminders-list");
+  if (!list) return;
+  list.innerHTML = "";
+
+  const pending = state.reminders.filter((r) => !r.status || r.status === "pending");
+  if (!pending.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.textContent = "Напоминаний нет. Добавьте первое напоминание выше.";
+    list.appendChild(empty);
+    return;
+  }
+
+  for (const r of pending) {
+    const card = document.createElement("div");
+    card.className = "task-card reminder-card";
+    card.innerHTML =
+      '<div class="task-head">' +
+        '<div class="task-title">' + esc(r.text || "") + "</div>" +
+        '<button class="icon-btn" type="button" data-action="cancel" data-id="' + esc(r.id) + '" aria-label="Отменить">✕</button>' +
+      "</div>" +
+      '<div class="task-meta"><span>⏰ ' + esc(fmtDate(r.due_at)) + "</span></div>";
+    list.appendChild(card);
+  }
+}
+
+async function onRemindersListClick(event) {
+  const btn = event.target.closest("button[data-action='cancel']");
+  if (!btn) return;
+  const id = btn.getAttribute("data-id");
+  if (!id) return;
+
+  btn.disabled = true;
+  try {
+    await api("/reminders/" + encodeURIComponent(id), { method: "DELETE" });
+    await loadReminders();
+    toast("Напоминание отменено");
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    toast((err && err.message) || "Ошибка", "error");
+    btn.disabled = false;
+  }
+}
+
+async function onReminderSubmit(event) {
+  event.preventDefault();
+  const textEl = $("reminder-text");
+  const dueEl = $("reminder-due");
+  const text = textEl.value.trim();
+  const due = dueEl.value;
+
+  if (!text) {
+    toast("Введите текст напоминания", "error");
+    textEl.focus();
+    return;
+  }
+  if (!due) {
+    toast("Укажите время напоминания", "error");
+    dueEl.focus();
+    return;
+  }
+
+  const btn = event.submitter || event.target.querySelector('button[type="submit"]');
+  if (btn) btn.disabled = true;
+
+  try {
+    const data = await api("/reminders", {
+      method: "POST",
+      json: { text: text, due_at_local: due },
+    });
+    if (data && data.ok) {
+      event.target.reset();
+      await loadReminders();
+      toast("Напоминание добавлено");
+    } else {
+      toast((data && data.error) || "Не удалось создать напоминание", "error");
+    }
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    toast((err && err.message) || "Ошибка", "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function renderSubscription() {
+  const me = state.me;
+  if (!me) return;
+
+  const subEl = $("subscription-card");
+  const usageEl = $("usage-card");
+  const plansEl = $("plans-list");
+  const supportEl = $("support-card");
+  if (!subEl || !usageEl || !plansEl || !supportEl) return;
+
+  const currency =
+    (me.subscription && me.subscription.plan && me.subscription.plan.currency) || "EUR";
+
+  if (me.subscription && me.subscription.plan) {
+    const sub = me.subscription;
+    const plan = sub.plan;
+    subEl.innerHTML =
+      '<div class="card">' +
+        "<h3>Текущая подписка</h3>" +
+        '<div class="sub-plan">' + esc(plan.name || plan.code || "Тариф") + "</div>" +
+        '<div class="task-meta">' +
+          "<span>💶 " + esc(fmtPrice(plan.price_cents, plan.currency || currency)) + "</span>" +
+          "<span>📅 до " + esc(fmtDate(sub.expires_at)) + "</span>" +
+          "<span>Статус: " + esc(sub.status || "—") + "</span>" +
+        "</div>" +
+      "</div>";
+  } else {
+    subEl.innerHTML =
+      '<div class="card"><h3>Подписка</h3><div class="muted">Нет активной подписки</div></div>';
+  }
+
+  const u = me.usage || {};
+  const monthLimit = Number(u.requests_limit) || 0;
+  const monthUsed = Number(u.requests_this_month) || 0;
+  const dayLimit = Number(u.daily_limit) || 0;
+  const dayUsed = Number(u.requests_today) || 0;
+  const monthPct = monthLimit > 0 ? Math.min(100, Math.round((monthUsed / monthLimit) * 100)) : 0;
+  const dayPct = dayLimit > 0 ? Math.min(100, Math.round((dayUsed / dayLimit) * 100)) : 0;
+  const cost = ((Number(u.cost_cents) || 0) / 100).toFixed(2);
+
+  usageEl.innerHTML =
+    '<div class="card">' +
+      "<h3>Использование</h3>" +
+      '<div class="usage-row"><span>Запросов за месяц</span><span>' + monthUsed + " / " + monthLimit + "</span></div>" +
+      '<div class="progress"><div style="width:' + monthPct + '%"></div></div>' +
+      '<div class="usage-row"><span>Запросов сегодня</span><span>' + dayUsed + " / " + dayLimit + "</span></div>" +
+      '<div class="progress"><div style="width:' + dayPct + '%"></div></div>' +
+      '<div class="task-meta">' +
+        "<span>Токены: " + (Number(u.input_tokens) || 0) + " вх. / " + (Number(u.output_tokens) || 0) + " вых.</span>" +
+        "<span>Стоимость AI: " + esc(cost) + " " + esc(currency) + "</span>" +
+      "</div>" +
+    "</div>";
+
+  plansEl.innerHTML = "";
+  const plans = me.plans || [];
+  if (!plans.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.textContent = "Тарифы недоступны";
+    plansEl.appendChild(empty);
+  } else {
+    for (const p of plans) {
+      const card = document.createElement("div");
+      card.className = "card plan-card";
+      card.innerHTML =
+        '<div class="plan-head">' +
+          '<div class="plan-name">' + esc(p.name || p.code) + "</div>" +
+          '<div class="plan-price">' + esc(fmtPrice(p.price_cents, p.currency || currency)) + "</div>" +
+        "</div>" +
+        '<div class="task-meta">' +
+          "<span>📨 " + (Number(p.requests_per_month) || 0) + " запросов/мес</span>" +
+          "<span>📆 " + (Number(p.daily_request_limit) || 0) + " в день</span>" +
+        "</div>" +
+        '<button class="btn primary plan-btn" type="button" data-plan="' + esc(p.code) + '">Оформить</button>';
+      plansEl.appendChild(card);
+    }
+  }
+
+  const email = me.support_email || "";
+  supportEl.innerHTML =
+    '<div class="card">' +
+      "<h3>Поддержка</h3>" +
+      (email
+        ? '<div class="muted">Вопросы и помощь: <a class="link" href="mailto:' + esc(email) + '">' + esc(email) + "</a></div>"
+        : '<div class="muted">Контакт поддержки не указан</div>') +
+    "</div>";
+}
+
+async function onPlansClick(event) {
+  const btn = event.target.closest("button[data-plan]");
+  if (!btn) return;
+  const code = btn.getAttribute("data-plan");
+  if (!code) return;
+
+  btn.disabled = true;
+  try {
+    const data = await api("/subscription/checkout", {
+      method: "POST",
+      json: { plan_code: code },
+    });
+    if (data && data.ok && data.checkout_url) {
+      const url = data.checkout_url;
+      if (!isSafeUrl(url)) {
+        toast("Некорректная ссылка на оплату", "error");
+        return;
+      }
+      if (state.tg && typeof state.tg.openLink === "function") {
+        state.tg.openLink(url);
+      } else {
+        window.open(url, "_blank", "noopener");
+      }
+      toast("Открыта страница оплаты");
+    } else {
+      toast((data && data.error) || "Не удалось создать платёж", "error");
+    }
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    toast((err && err.message) || "Ошибка", "error");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function buildHourOptions() {
+  const sel = $("set-digest-hour");
+  if (!sel || sel.options.length) return;
+  for (let h = 0; h < 24; h++) {
+    const opt = document.createElement("option");
+    opt.value = String(h);
+    opt.textContent = (h < 10 ? "0" : "") + h + ":00";
+    sel.appendChild(opt);
+  }
+}
+
+function renderSettings() {
+  const u = state.me && state.me.user;
+  if (!u) return;
+
+  const lang = $("set-language");
+  if (lang) lang.value = u.language_code === "en" ? "en" : "ru";
+
+  const tz = $("set-timezone");
+  if (tz) tz.value = u.timezone || "UTC";
+
+  const digestEnabled = $("set-digest-enabled");
+  if (digestEnabled) digestEnabled.checked = !!u.digest_enabled;
+
+  const freq = $("set-digest-frequency");
+  if (freq) freq.value = u.digest_frequency === "weekly" ? "weekly" : "daily";
+
+  let hour = 9;
+  if (u.digest_hour !== null && u.digest_hour !== undefined && Number.isFinite(Number(u.digest_hour))) {
+    hour = Number(u.digest_hour);
+  }
+  const hourSel = $("set-digest-hour");
+  if (hourSel) hourSel.value = String(Math.max(0, Math.min(23, hour)));
+
+  const instr = $("set-instructions");
+  if (instr) instr.value = u.personal_instructions || "";
+
+  state.settingsDirty = false;
+}
+
+async function onSettingsSubmit(event) {
+  event.preventDefault();
+  const btn = event.submitter || event.target.querySelector('button[type="submit"]');
+  if (btn) btn.disabled = true;
+
+  const body = {
+    language_code: $("set-language").value,
+    timezone: $("set-timezone").value.trim() || "UTC",
+    digest_enabled: $("set-digest-enabled").checked,
+    digest_frequency: $("set-digest-frequency").value,
+    digest_hour: parseInt($("set-digest-hour").value, 10) || 0,
+    personal_instructions: $("set-instructions").value,
+  };
+
+  try {
+    const data = await api("/settings", { method: "PATCH", json: body });
+    if (data && data.ok) {
+      if (state.me && data.user) state.me.user = data.user;
+      renderUser();
+      renderSettings();
+      toast("Настройки сохранены");
+    } else {
+      toast((data && data.error) || "Не удалось сохранить", "error");
+    }
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    toast((err && err.message) || "Ошибка", "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function onClearHistory() {
+  const ok = await confirmDialog("Очистить всю историю чата?");
+  if (!ok) return;
+
+  const btn = $("clear-history");
+  if (btn) btn.disabled = true;
+  try {
+    const data = await api("/history/clear", { method: "POST" });
+    if (data && data.ok) {
+      state.history = [];
+      renderHistory();
+      toast("История очищена");
+    } else {
+      toast((data && data.error) || "Не удалось очистить историю", "error");
+    }
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    toast((err && err.message) || "Ошибка", "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function onDeleteAccount() {
+  const ok = await confirmDialog("Удалить аккаунт и все данные? Это действие необратимо.");
+  if (!ok) return;
+
+  const btn = $("delete-account");
+  if (btn) btn.disabled = true;
+  try {
+    const data = await api("/account", { method: "DELETE" });
+    if (data && data.ok) {
+      showBlocked("Аккаунт удалён. Спасибо за использование ClawSaaS!");
+      if (state.tg && typeof state.tg.close === "function") {
+        setTimeout(() => {
+          try {
+            state.tg.close();
+          } catch (err) {
+            /* ignore */
+          }
+        }, 1200);
+      }
+    } else {
+      toast((data && data.error) || "Не удалось удалить аккаунт", "error");
+      if (btn) btn.disabled = false;
+    }
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    toast((err && err.message) || "Ошибка", "error");
+    if (btn) btn.disabled = false;
+  }
+}
+
+function switchTab(tab) {
+  state.activeTab = tab;
+  document.querySelectorAll(".tab-btn").forEach((b) => {
+    b.classList.toggle("active", b.getAttribute("data-tab") === tab);
+  });
+  document.querySelectorAll(".section").forEach((s) => {
+    s.classList.toggle("active", s.id === "tab-" + tab);
+  });
+
+  if (tab === "chat") scrollChat();
+  if (tab === "tasks") loadTasks().catch(handleLoadError);
+  if (tab === "reminders") loadReminders().catch(handleLoadError);
+  if (tab === "subscription") loadMe().catch(handleLoadError);
+  if (tab === "settings" && !state.settingsDirty) renderSettings();
+}
+
+function bindEvents() {
+  const tabbar = $("tabbar");
+  if (tabbar) {
+    tabbar.addEventListener("click", (event) => {
+      const btn = event.target.closest("button[data-tab]");
+      if (!btn) return;
+      switchTab(btn.getAttribute("data-tab"));
+    });
+  }
+
+  const chatForm = $("chat-form");
+  if (chatForm) {
+    chatForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      sendChat();
+    });
+  }
+  const chatInput = $("chat-input");
+  if (chatInput) {
+    chatInput.addEventListener("input", (event) => autoGrow(event.target));
+    chatInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        sendChat();
+      }
+    });
+  }
+  const attachBtn = $("attach-btn");
+  if (attachBtn) {
+    attachBtn.addEventListener("click", () => {
+      const fi = $("file-input");
+      if (fi) fi.click();
+    });
+  }
+  const fileInput = $("file-input");
+  if (fileInput) fileInput.addEventListener("change", onFileSelected);
+
+  const refreshBtn = $("chat-refresh");
+  if (refreshBtn) {
+    refreshBtn.addEventListener("click", async () => {
+      try {
+        await loadHistory();
+        toast("История обновлена");
+      } catch (err) {
+        handleLoadError(err);
+      }
+    });
+  }
+
+  const videoOpen = $("video-open");
+  if (videoOpen) videoOpen.addEventListener("click", openVideoModal);
+  const videoClose = $("video-close");
+  if (videoClose) videoClose.addEventListener("click", closeVideoModal);
+  const videoGenerate = $("video-generate");
+  if (videoGenerate) videoGenerate.addEventListener("click", generateVideo);
+  const videoModal = $("video-modal");
+  if (videoModal) {
+    videoModal.addEventListener("click", (event) => {
+      if (event.target === videoModal) closeVideoModal();
+    });
+  }
+
+  const taskFilters = $("task-filters");
+  if (taskFilters) {
+    taskFilters.addEventListener("click", (event) => {
+      const btn = event.target.closest("button[data-view]");
+      if (!btn) return;
+      state.taskView = btn.getAttribute("data-view") || "all";
+      document.querySelectorAll("#task-filters .chip").forEach((c) => {
+        c.classList.toggle("active", c === btn);
+      });
+      loadTasks().catch(handleLoadError);
+    });
+  }
+  const taskForm = $("task-form");
+  if (taskForm) taskForm.addEventListener("submit", onTaskSubmit);
+  const tasksList = $("tasks-list");
+  if (tasksList) tasksList.addEventListener("click", onTasksListClick);
+
+  const reminderForm = $("reminder-form");
+  if (reminderForm) reminderForm.addEventListener("submit", onReminderSubmit);
+  const remindersList = $("reminders-list");
+  if (remindersList) remindersList.addEventListener("click", onRemindersListClick);
+
+  const plansList = $("plans-list");
+  if (plansList) plansList.addEventListener("click", onPlansClick);
+
+  const settingsForm = $("settings-form");
+  if (settingsForm) {
+    settingsForm.addEventListener("submit", onSettingsSubmit);
+    settingsForm.addEventListener("input", () => {
+      state.settingsDirty = true;
+    });
+    settingsForm.addEventListener("change", () => {
+      state.settingsDirty = true;
+    });
+  }
+  const clearBtn = $("clear-history");
+  if (clearBtn) clearBtn.addEventListener("click", onClearHistory);
+  const deleteBtn = $("delete-account");
+  if (deleteBtn) deleteBtn.addEventListener("click", onDeleteAccount);
+}
+
+async function bootstrap() {
+  try {
+    await loadMe();
+  } catch (err) {
+    handleLoadError(err);
+    return;
+  }
+  renderSettings();
+  await Promise.all([
+    loadHistory().catch(handleLoadError),
+    loadTasks().catch(handleLoadError),
+    loadReminders().catch(handleLoadError),
+  ]);
+}
+
+function init() {
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if (!tg || !tg.initData) {
+    showBlocked("Откройте приложение через Telegram");
+    return;
+  }
+
+  state.tg = tg;
+  try {
+    tg.ready();
+    tg.expand();
+    const tp = tg.themeParams || {};
+    if (tp.bg_color) {
+      if (typeof tg.setHeaderColor === "function") tg.setHeaderColor(tp.bg_color);
+      if (typeof tg.setBackgroundColor === "function") tg.setBackgroundColor(tp.bg_color);
+    }
+  } catch (err) {
+    /* ignore Telegram API errors */
+  }
+
+  const app = $("app");
+  if (app) app.classList.remove("hidden");
+
+  buildHourOptions();
+  bindEvents();
+  bootstrap();
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", init);
+} else {
+  init();
+}

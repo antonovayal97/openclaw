@@ -1,8 +1,7 @@
 """Telegram bot entrypoint (aiogram 3, long polling).
 
-Run as a separate service: ``python -m app.bot.main``.
-Router order matters: specific menu/command handlers first, the catch-all
-chat handler last.
+The bot is notification-only: interactive features live in the Telegram
+Mini App served at ``/app/``.
 """
 
 from __future__ import annotations
@@ -16,7 +15,7 @@ from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
 
 from app.bot.context import build_services
-from app.bot.handlers import account, billing, chat, reminders, start, tasks, video
+from app.bot.handlers import miniapp
 from app.config import get_settings
 from app.middleware.services import ServicesMiddleware
 from app.services.scheduler_service import SchedulerService
@@ -44,13 +43,26 @@ async def main() -> None:
     dp = Dispatcher(storage=MemoryStorage())
     dp.update.middleware(ServicesMiddleware(services))
 
-    dp.include_router(start.router)
-    dp.include_router(billing.router)
-    dp.include_router(account.router)
-    dp.include_router(reminders.router)
-    dp.include_router(tasks.router)
-    dp.include_router(video.router)
-    dp.include_router(chat.router)  # catch-all last
+    dp.include_router(miniapp.router)
+
+    from aiogram.types import BotCommand, MenuButtonWebApp, WebAppInfo
+    from app.utils.webapp import webapp_url
+
+    url = webapp_url(settings)
+    if url:
+        try:
+            await bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp(
+                    text="Открыть приложение",
+                    web_app=WebAppInfo(url=url),
+                )
+            )
+            await bot.set_my_commands([
+                BotCommand(command="start", description="Открыть приложение"),
+                BotCommand(command="help", description="Помощь"),
+            ])
+        except Exception:
+            logger.warning("Failed to configure bot menu button", exc_info=True)
 
     scheduler = SchedulerService(
         bot=bot,

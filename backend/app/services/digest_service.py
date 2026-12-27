@@ -21,6 +21,7 @@ from app.models.user import User
 from app.services.subscription_service import SubscriptionService
 from app.services.usage_service import UsageService
 from app.utils.timeparse import format_local, get_timezone
+from app.utils.webapp import open_app_keyboard
 
 logger = logging.getLogger(__name__)
 
@@ -113,10 +114,10 @@ class DigestService:
                 f"• Действует до: {expires_local} (осталось {days_left} дн.)"
             )
         else:
-            lines.append("• Нет активной подписки — /plan")
+            lines.append("• Нет активной подписки — оформите в приложении")
 
         lines.append("")
-        lines.append("Настроить дайджест: /digest · Подробнее: /usage")
+        lines.append("Настройте дайджест и посмотрите использование в приложении.")
         return "\n".join(lines)
 
     async def send(
@@ -131,7 +132,12 @@ class DigestService:
         now = _as_utc(now) if now is not None else datetime.now(timezone.utc)
         text = await self.build(db, user, usage, subscriptions, now=now)
         try:
-            await bot.send_message(user.telegram_id, text, parse_mode="HTML")
+            await bot.send_message(
+                user.telegram_id,
+                text,
+                parse_mode="HTML",
+                reply_markup=open_app_keyboard(self._settings),
+            )
         except Exception as exc:  # noqa: BLE001 — delivery is best-effort
             logger.warning(
                 "Digest delivery failed for user %s: %s",

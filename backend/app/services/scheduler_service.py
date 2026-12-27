@@ -26,6 +26,7 @@ from app.services.subscription_service import SubscriptionService
 from app.services.task_service import TaskService
 from app.services.usage_service import UsageService
 from app.utils.timeparse import format_local
+from app.utils.webapp import open_app_keyboard
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +55,9 @@ class SchedulerService:
         self._task: asyncio.Task | None = None
         self._stop = asyncio.Event()
         self._last_cleanup_date = None
+
+    def _app_keyboard(self):
+        return open_app_keyboard(self._settings)
 
     async def start(self) -> None:
         if self._task is None:
@@ -116,7 +120,10 @@ class SchedulerService:
                 )
                 try:
                     await self._bot.send_message(
-                        user.telegram_id, text, parse_mode="HTML"
+                        user.telegram_id,
+                        text,
+                        parse_mode="HTML",
+                        reply_markup=self._app_keyboard(),
                     )
                 except Exception as exc:  # noqa: BLE001 — delivery is best-effort
                     logger.warning(
@@ -159,11 +166,14 @@ class SchedulerService:
                 remaining = len(user_tasks) - len(shown)
                 if remaining > 0:
                     lines.append(f"…и ещё {remaining}")
-                lines.append("\nОткрыть задачи: /tasks")
+                lines.append("\nОткройте приложение → Задачи")
                 text = "\n".join(lines)
                 try:
                     await self._bot.send_message(
-                        user.telegram_id, text, parse_mode="HTML"
+                        user.telegram_id,
+                        text,
+                        parse_mode="HTML",
+                        reply_markup=self._app_keyboard(),
                     )
                 except Exception as exc:  # noqa: BLE001 — delivery is best-effort
                     logger.warning(
@@ -213,11 +223,14 @@ class SchedulerService:
                     "⏳ <b>Подписка скоро закончится</b>\n\n"
                     f"Тариф: <b>{plan_name}</b>\n"
                     f"Действует до: {expires_local} (осталось {days_left} дн.)\n\n"
-                    "Продлите подписку: /plan"
+                    "Продлите подписку в приложении."
                 )
                 try:
                     await self._bot.send_message(
-                        user.telegram_id, text, parse_mode="HTML"
+                        user.telegram_id,
+                        text,
+                        parse_mode="HTML",
+                        reply_markup=self._app_keyboard(),
                     )
                 except Exception as exc:  # noqa: BLE001 — delivery is best-effort
                     logger.warning(
@@ -274,11 +287,14 @@ class SchedulerService:
                     "⏰ <b>Подписка истекла</b>\n\n"
                     f"Тариф: <b>{plan_name}</b>\n"
                     f"Срок действия закончился: {expires_local}\n\n"
-                    "Продлите подписку, чтобы продолжить общение с AI: /plan"
+                    "Продлите подписку в приложении, чтобы продолжить общение с AI."
                 )
                 try:
                     await self._bot.send_message(
-                        user.telegram_id, text, parse_mode="HTML"
+                        user.telegram_id,
+                        text,
+                        parse_mode="HTML",
+                        reply_markup=self._app_keyboard(),
                     )
                 except Exception as exc:  # noqa: BLE001 — delivery is best-effort
                     logger.warning(

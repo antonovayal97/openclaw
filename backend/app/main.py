@@ -9,15 +9,16 @@ from sqlalchemy import func, select
 
 from app.api.routes import admin as admin_routes
 from app.api.routes import health
+from app.api.routes import miniapp as miniapp_routes
 from app.api.routes import pay as pay_routes
 from app.api.routes import webhooks as webhook_routes
 from app.config import Settings, get_settings
 from app.database import async_session_factory
 from app.models import AdminUser
 from app.security import hash_password
+from app.services.container import build_core_services
 from app.services.openclaw_service import OpenClawService
 from app.services.payment_provider import get_payment_provider
-from app.services.subscription_service import SubscriptionService
 
 logger = logging.getLogger(__name__)
 
@@ -67,10 +68,14 @@ async def lifespan(application: FastAPI):
 
     await _bootstrap_admin(settings)
 
-    # Payment provider + subscription service (shared by API routes and bot).
-    payment_provider = get_payment_provider(settings)
-    application.state.payment_provider = payment_provider
-    application.state.subscription_service = SubscriptionService(settings, payment_provider)
+    core = build_core_services(
+        settings,
+        redis=redis_client,
+        openclaw=application.state.openclaw_service,
+    )
+    application.state.services = core
+    application.state.payment_provider = get_payment_provider(settings)
+    application.state.subscription_service = core.subscriptions
 
     logger.info(
         "ClawSaaS backend started (environment=%s, gateway=%s)",
@@ -81,7 +86,7 @@ async def lifespan(application: FastAPI):
 
     if redis_client is not None:
         await redis_client.aclose()
-    await application.state.openclaw_service.aclose()
+    await application.state.services.aclose()
     logger.info("ClawSaaS backend stopped")
 
 
@@ -99,6 +104,7 @@ def create_app() -> FastAPI:
     application.include_router(admin_routes.router)
     application.include_router(pay_routes.router)
     application.include_router(webhook_routes.router)
+    application.include_router(miniapp_routes.router)
     return application
 
 
