@@ -13,6 +13,7 @@ const state = {
   reminders: [],
   attachment: null,
   sending: false,
+  generatingImage: false,
   generatingVideo: false,
   settingsDirty: false,
   activeTab: "chat",
@@ -352,6 +353,121 @@ function scrollChat() {
   list.scrollTop = list.scrollHeight;
 }
 
+function initPullToRefresh() {
+  const messages = $("chat-messages");
+  const indicator = $("chat-pull");
+  if (!messages || !indicator) return;
+  const label = indicator.querySelector(".pull-label");
+  const THRESHOLD = 56;
+  const MAX_PULL = 88;
+  const REFRESH_HEIGHT = 44;
+  let startY = 0;
+  let startX = 0;
+  let pulling = false;
+  let distance = 0;
+  let refreshing = false;
+
+  function setDistance(value, animate) {
+    distance = value;
+    messages.classList.toggle("dragging", !animate);
+    messages.style.transform = value > 0 ? "translateY(" + value + "px)" : "";
+    indicator.classList.toggle("visible", value > 0 || refreshing);
+  }
+
+  function reset() {
+    pulling = false;
+    indicator.classList.remove("ready", "refreshing");
+    if (label) label.textContent = "Потяните для обновления";
+    setDistance(0, true);
+  }
+
+  async function refresh() {
+    if (refreshing) return;
+    refreshing = true;
+    pulling = false;
+    indicator.classList.remove("ready");
+    indicator.classList.add("visible", "refreshing");
+    if (label) label.textContent = "Обновление…";
+    setDistance(REFRESH_HEIGHT, true);
+    haptic("light");
+    try {
+      await loadHistory();
+      haptic("success");
+      toast("История обновлена");
+    } catch (err) {
+      handleLoadError(err);
+    } finally {
+      refreshing = false;
+      reset();
+    }
+  }
+
+  messages.addEventListener(
+    "touchstart",
+    (event) => {
+      if (refreshing || state.sending || state.generatingImage) return;
+      if (event.touches.length !== 1) return;
+      if (messages.scrollTop > 0) return;
+      startY = event.touches[0].clientY;
+      startX = event.touches[0].clientX;
+      pulling = true;
+      distance = 0;
+    },
+    { passive: true }
+  );
+
+  messages.addEventListener(
+    "touchmove",
+    (event) => {
+      if (!pulling || refreshing) return;
+      if (event.touches.length !== 1) return;
+      const touch = event.touches[0];
+      const dy = touch.clientY - startY;
+      const dx = touch.clientX - startX;
+      if (dy <= 0 || Math.abs(dx) > Math.abs(dy)) {
+        if (distance > 0) reset();
+        else pulling = false;
+        return;
+      }
+      if (messages.scrollTop > 0) {
+        reset();
+        return;
+      }
+      event.preventDefault();
+      const resisted = Math.min(MAX_PULL, dy * 0.5);
+      setDistance(resisted, false);
+      const ready = resisted >= THRESHOLD;
+      indicator.classList.toggle("ready", ready);
+      if (label) {
+        label.textContent = ready
+          ? "Отпустите для обновления"
+          : "Потяните для обновления";
+      }
+    },
+    { passive: false }
+  );
+
+  messages.addEventListener(
+    "touchend",
+    () => {
+      if (!pulling || refreshing) return;
+      pulling = false;
+      if (distance >= THRESHOLD) refresh();
+      else reset();
+    },
+    { passive: true }
+  );
+
+  messages.addEventListener(
+    "touchcancel",
+    () => {
+      if (!pulling || refreshing) return;
+      reset();
+    },
+    { passive: true }
+  );
+}
+
 function showTyping() {
   const list = $("chat-messages");
   if (!list || $("chat-typing")) return;
@@ -449,6 +565,40 @@ async function onFileSelected(event) {
   }
 }
 
+async function handleChatResult(data) {
+  if (data && data.ok) {
+    appendMsg({
+      role: "assistant",
+      text: data.reply || "",
+      images: data.images || [],
+      files: data.files || [],
+    });
+
+    for (const r of data.created_reminders || []) {
+      appendSystem(
+        "⏰ Напоминание создано: " + (r.text || "") +
+        (r.due_at ? " — " + fmtDate(r.due_at) : "") +
+        (r.recurrence ? " (🔁 " + recurrenceLabel(r.recurrence) + ")" : "")
+      );
+    }
+    for (const t of data.created_tasks || []) {
+      appendSystem("✅ Задача создана: " + (t.title || ""));
+    }
+    for (const e of data.errors || []) {
+      if (e) appendSystem("⚠️ " + e, true);
+    }
+
+    const hasTasks = (data.created_tasks || []).length > 0;
+    const hasReminders = (data.created_reminders || []).length > 0;
+    const refreshes = [loadMe().catch(() => {})];
+    if (hasTasks) refreshes.push(loadTasks().catch(() => {}));
+    if (hasReminders) refreshes.push(loadReminders().catch(() => {}));
+    await Promise.all(refreshes);
+  } else {
+    appendSystem((data && data.error) || "Не удалось получить ответ", true);
+  }
+}
+
 async function sendChat() {
   if (state.sending || state.blocked) return;
   const input = $("chat-input");
@@ -496,38 +646,7 @@ async function sendChat() {
   try {
     const data = await api("/chat", { method: "POST", json: payload });
     hideTyping();
-
-    if (data && data.ok) {
-      appendMsg({
-        role: "assistant",
-        text: data.reply || "",
-        images: data.images || [],
-        files: data.files || [],
-      });
-
-      for (const r of data.created_reminders || []) {
-        appendSystem(
-          "⏰ Напоминание создано: " + (r.text || "") +
-          (r.due_at ? " — " + fmtDate(r.due_at) : "") +
-          (r.recurrence ? " (🔁 " + recurrenceLabel(r.recurrence) + ")" : "")
-        );
-      }
-      for (const t of data.created_tasks || []) {
-        appendSystem("✅ Задача создана: " + (t.title || ""));
-      }
-      for (const e of data.errors || []) {
-        if (e) appendSystem("⚠️ " + e, true);
-      }
-
-      const hasTasks = (data.created_tasks || []).length > 0;
-      const hasReminders = (data.created_reminders || []).length > 0;
-      const refreshes = [loadMe().catch(() => {})];
-      if (hasTasks) refreshes.push(loadTasks().catch(() => {}));
-      if (hasReminders) refreshes.push(loadReminders().catch(() => {}));
-      await Promise.all(refreshes);
-    } else {
-      appendSystem((data && data.error) || "Не удалось получить ответ", true);
-    }
+    await handleChatResult(data);
   } catch (err) {
     hideTyping();
     if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
@@ -572,6 +691,94 @@ function hideVideoModal() {
 function closeVideoModal() {
   if (state.generatingVideo) return;
   hideVideoModal();
+}
+
+function openImageModal() {
+  const prompt = $("image-prompt");
+  const status = $("image-status");
+  if (prompt) prompt.value = "";
+  if (status) status.textContent = "";
+  $("image-modal").classList.remove("hidden");
+  const tg = state.tg;
+  if (tg && tg.BackButton && typeof tg.BackButton.show === "function") {
+    try {
+      tg.BackButton.show();
+    } catch (err) {
+      /* ignore */
+    }
+  }
+  haptic("light");
+}
+
+function hideImageModal() {
+  const modal = $("image-modal");
+  if (modal) modal.classList.add("hidden");
+  const tg = state.tg;
+  if (tg && tg.BackButton && typeof tg.BackButton.hide === "function") {
+    try {
+      tg.BackButton.hide();
+    } catch (err) {
+      /* ignore */
+    }
+  }
+}
+
+function closeImageModal() {
+  if (state.generatingImage) return;
+  hideImageModal();
+}
+
+async function generateImage() {
+  if (state.generatingImage) return;
+  const promptEl = $("image-prompt");
+  const status = $("image-status");
+  const btn = $("image-generate");
+  if (!promptEl || !status || !btn) return;
+
+  const prompt = promptEl.value.trim();
+  if (!prompt) {
+    status.textContent = "Опишите, что должно быть на картинке.";
+    promptEl.focus();
+    return;
+  }
+
+  state.generatingImage = true;
+  btn.disabled = true;
+  status.textContent = "Генерация картинки… Это может занять до пары минут.";
+  haptic("light");
+
+  const fullPrompt = "Сгенерируй картинку: " + prompt;
+  try {
+    switchTab("chat");
+    appendMsg({ role: "user", text: fullPrompt });
+    showTyping();
+    const data = await api("/chat", { method: "POST", json: { text: fullPrompt } });
+    hideTyping();
+    await handleChatResult(data);
+    if (data && data.ok) {
+      hideImageModal();
+      const hasImage =
+        (data.images || []).length > 0 ||
+        (data.files || []).some((f) => f && f.is_image);
+      if (hasImage) {
+        haptic("success");
+        toast("Картинка готова");
+      } else {
+        toast("Картинка не пришла — попробуйте ещё раз", "error");
+      }
+    } else {
+      status.textContent = (data && data.error) || "Не удалось сгенерировать картинку";
+    }
+  } catch (err) {
+    hideTyping();
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    const msg = (err && err.message) || "Ошибка генерации картинки";
+    status.textContent = msg;
+    appendSystem("🎨 " + msg, true);
+  } finally {
+    state.generatingImage = false;
+    btn.disabled = false;
+  }
 }
 
 async function generateVideo() {
@@ -1240,24 +1447,18 @@ function bindEvents() {
   const fileInput = $("file-input");
   if (fileInput) fileInput.addEventListener("change", onFileSelected);
 
-  const refreshBtn = $("chat-refresh");
-  if (refreshBtn) {
-    refreshBtn.addEventListener("click", async () => {
-      if (refreshBtn.disabled) return;
-      refreshBtn.disabled = true;
-      refreshBtn.classList.add("loading");
-      refreshBtn.setAttribute("aria-busy", "true");
-      haptic("light");
-      try {
-        await loadHistory();
-        toast("История обновлена");
-      } catch (err) {
-        handleLoadError(err);
-      } finally {
-        refreshBtn.disabled = false;
-        refreshBtn.classList.remove("loading");
-        refreshBtn.removeAttribute("aria-busy");
-      }
+  initPullToRefresh();
+
+  const imageOpen = $("image-open");
+  if (imageOpen) imageOpen.addEventListener("click", openImageModal);
+  const imageClose = $("image-close");
+  if (imageClose) imageClose.addEventListener("click", closeImageModal);
+  const imageGenerate = $("image-generate");
+  if (imageGenerate) imageGenerate.addEventListener("click", generateImage);
+  const imageModal = $("image-modal");
+  if (imageModal) {
+    imageModal.addEventListener("click", (event) => {
+      if (event.target === imageModal) closeImageModal();
     });
   }
 
@@ -1275,8 +1476,13 @@ function bindEvents() {
   }
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
-    const modal = $("video-modal");
-    if (modal && !modal.classList.contains("hidden")) closeVideoModal();
+    const imageModal = $("image-modal");
+    if (imageModal && !imageModal.classList.contains("hidden")) {
+      closeImageModal();
+      return;
+    }
+    const videoModal = $("video-modal");
+    if (videoModal && !videoModal.classList.contains("hidden")) closeVideoModal();
   });
 
   const taskFilters = $("task-filters");
@@ -1376,8 +1582,13 @@ function init() {
     }
     if (tg.BackButton && typeof tg.BackButton.onClick === "function") {
       tg.BackButton.onClick(() => {
-        const modal = $("video-modal");
-        if (modal && !modal.classList.contains("hidden")) closeVideoModal();
+        const imageModal = $("image-modal");
+        if (imageModal && !imageModal.classList.contains("hidden")) {
+          closeImageModal();
+          return;
+        }
+        const videoModal = $("video-modal");
+        if (videoModal && !videoModal.classList.contains("hidden")) closeVideoModal();
       });
     }
   } catch (err) {

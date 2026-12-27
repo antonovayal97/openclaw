@@ -22,14 +22,20 @@
     <main id="main">
       <section id="tab-chat" class="section section-chat active">
         <div class="chat-toolbar" role="toolbar" aria-label="Действия в чате">
+          <button id="image-open" class="toolbar-btn accent" type="button" aria-label="Сгенерировать картинку" aria-haspopup="dialog" aria-controls="image-modal">
+            <span class="toolbar-icon" aria-hidden="true">🎨</span><span>Картинка</span>
+          </button>
           <button id="video-open" class="toolbar-btn accent hidden" type="button" aria-label="Сгенерировать видео" aria-haspopup="dialog" aria-controls="video-modal">
             <span class="toolbar-icon" aria-hidden="true">🎬</span><span>Видео</span>
           </button>
-          <button id="chat-refresh" class="toolbar-btn" type="button" aria-label="Обновить историю чата">
-            <span class="toolbar-icon" aria-hidden="true">🔄</span><span>Обновить</span>
-          </button>
         </div>
-        <div id="chat-messages" class="messages" role="log" aria-live="polite" aria-label="Сообщения"></div>
+        <div class="chat-body">
+          <div id="chat-pull" class="pull-indicator" aria-hidden="true">
+            <span class="pull-icon" aria-hidden="true">↻</span>
+            <span class="pull-label">Потяните для обновления</span>
+          </div>
+          <div id="chat-messages" class="messages" role="log" aria-live="polite" aria-label="Сообщения"></div>
+        </div>
         <div id="attachment-row" class="attachment-row hidden"></div>
         <form id="chat-form" class="composer" autocomplete="off">
           <input id="file-input" type="file" class="hidden" accept="image/*,audio/*,.pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.json">
@@ -134,6 +140,21 @@
       <button class="tab-btn" type="button" data-tab="subscription"><span class="tab-icon">💳</span><span>Подписка</span></button>
       <button class="tab-btn" type="button" data-tab="settings"><span class="tab-icon">⚙️</span><span>Настройки</span></button>
     </nav>
+  </div>
+
+  <div id="image-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="image-modal-title">
+    <div class="modal-card">
+      <div class="modal-handle" aria-hidden="true"></div>
+      <div class="modal-head">
+        <h3 id="image-modal-title">🎨 Генерация картинки</h3>
+        <button id="image-close" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+      </div>
+      <label class="field">Описание картинки
+        <textarea id="image-prompt" rows="3" placeholder="Например: кот-астронавт на Луне"></textarea>
+      </label>
+      <div id="image-status" class="muted small"></div>
+      <button id="image-generate" class="btn primary" type="button">Сгенерировать</button>
+    </div>
   </div>
 
   <div id="video-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="video-modal-title">

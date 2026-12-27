@@ -195,20 +195,61 @@ h2 {
   font-size: 14px;
   line-height: 1;
 }
-.toolbar-btn.loading .toolbar-icon { animation: spin 0.9s linear infinite; }
+
+.chat-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.pull-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 44px;
+  z-index: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--hint);
+  font-size: 12px;
+  line-height: 1;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.pull-indicator.visible { opacity: 1; }
+.pull-indicator .pull-icon {
+  display: inline-block;
+  font-size: 16px;
+  transition: transform 0.15s ease;
+}
+.pull-indicator.ready .pull-icon { transform: rotate(180deg); }
+.pull-indicator.refreshing .pull-icon { animation: spin 0.9s linear infinite; }
 
 .messages {
+  position: relative;
+  z-index: 1;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
+  background: var(--bg);
   padding: 12px calc(14px + var(--safe-right)) 10px calc(14px + var(--safe-left));
   display: flex;
   flex-direction: column;
   gap: 10px;
   scrollbar-width: thin;
+  transition: transform 0.2s ease;
+  will-change: transform;
 }
+.messages.dragging { transition: none; }
 
 .msg { display: flex; animation: msg-in 0.18s ease; }
 .msg-user { justify-content: flex-end; }
@@ -782,7 +823,8 @@ h2 {
 .modal-card .field select,
 .modal-card .field textarea { background-color: var(--secondary-bg); }
 .modal-card .field textarea { min-height: 88px; }
-#video-status:empty { display: none; }
+#video-status:empty,
+#image-status:empty { display: none; }
 
 /* Toast */
 
