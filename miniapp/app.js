@@ -98,10 +98,25 @@ function priorityMeta(priority) {
   return PRIORITY_META[priority] || PRIORITY_META.medium;
 }
 
+function haptic(type) {
+  const tg = state.tg;
+  if (!tg || !tg.HapticFeedback) return;
+  try {
+    if (type === "success" || type === "error" || type === "warning") {
+      tg.HapticFeedback.notificationOccurred(type);
+    } else {
+      tg.HapticFeedback.impactOccurred(type || "light");
+    }
+  } catch (err) {
+    /* ignore Telegram API errors */
+  }
+}
+
 let toastTimer = null;
 function toast(message, kind) {
   const el = $("toast");
   if (!el) return;
+  if (kind === "error") haptic("error");
   el.textContent = message || "";
   el.className = "toast show" + (kind === "error" ? " toast-error" : "");
   if (toastTimer) clearTimeout(toastTimer);
@@ -243,7 +258,9 @@ function renderHistory() {
   if (!state.history.length) {
     const empty = document.createElement("div");
     empty.className = "msg-empty";
-    empty.textContent = "Напишите сообщение, чтобы начать общение с ассистентом.";
+    empty.textContent =
+      "Напишите сообщение, чтобы начать общение с ассистентом.\n" +
+      "Например: «Создай задачу завтра в 10:00 оплатить счёт».";
     list.appendChild(empty);
     return;
   }
@@ -467,6 +484,7 @@ async function sendChat() {
   }
 
   state.sending = true;
+  haptic("light");
   setComposerDisabled(true);
   appendMsg({ role: "user", text: userText, images: userImages });
   input.value = "";
@@ -527,11 +545,33 @@ function openVideoModal() {
   $("video-image").value = "";
   $("video-status").textContent = "";
   $("video-modal").classList.remove("hidden");
+  const tg = state.tg;
+  if (tg && tg.BackButton && typeof tg.BackButton.show === "function") {
+    try {
+      tg.BackButton.show();
+    } catch (err) {
+      /* ignore */
+    }
+  }
+  haptic("light");
+}
+
+function hideVideoModal() {
+  const modal = $("video-modal");
+  if (modal) modal.classList.add("hidden");
+  const tg = state.tg;
+  if (tg && tg.BackButton && typeof tg.BackButton.hide === "function") {
+    try {
+      tg.BackButton.hide();
+    } catch (err) {
+      /* ignore */
+    }
+  }
 }
 
 function closeVideoModal() {
   if (state.generatingVideo) return;
-  $("video-modal").classList.add("hidden");
+  hideVideoModal();
 }
 
 async function generateVideo() {
@@ -575,7 +615,8 @@ async function generateVideo() {
         text: prompt ? "🎬 " + prompt : "🎬 Видео",
         video: src,
       });
-      $("video-modal").classList.add("hidden");
+      hideVideoModal();
+      haptic("success");
       toast("Видео готово");
     } else {
       const msg = (data && data.error) || "Не удалось сгенерировать видео";
@@ -692,6 +733,9 @@ async function onTasksListClick(event) {
       await api("/tasks/" + encodeURIComponent(id), { method: "DELETE" });
     }
     await loadTasks();
+    if (action === "complete") haptic("success");
+    else if (action === "delete") haptic("warning");
+    else haptic("light");
   } catch (err) {
     if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
     toast((err && err.message) || "Ошибка", "error");
@@ -769,6 +813,7 @@ async function onRemindersListClick(event) {
   try {
     await api("/reminders/" + encodeURIComponent(id), { method: "DELETE" });
     await loadReminders();
+    haptic("success");
     toast("Напоминание отменено");
   } catch (err) {
     if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
@@ -872,6 +917,7 @@ async function onPlansClick(event) {
   const code = btn.getAttribute("data-plan");
   if (!code) return;
 
+  haptic("light");
   btn.disabled = true;
   try {
     const data = await api("/subscription/checkout", {
@@ -1130,13 +1176,16 @@ async function onDeleteAccount() {
 function openChatForAdd() {
   switchTab("chat");
   const input = $("chat-input");
-  if (input) input.focus();
+  if (input) setTimeout(() => input.focus(), 100);
 }
 
 function switchTab(tab) {
   state.activeTab = tab;
   document.querySelectorAll(".tab-btn").forEach((b) => {
-    b.classList.toggle("active", b.getAttribute("data-tab") === tab);
+    const active = b.getAttribute("data-tab") === tab;
+    b.classList.toggle("active", active);
+    if (active) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
   });
   document.querySelectorAll(".section").forEach((s) => {
     s.classList.toggle("active", s.id === "tab-" + tab);
@@ -1155,7 +1204,9 @@ function bindEvents() {
     tabbar.addEventListener("click", (event) => {
       const btn = event.target.closest("button[data-tab]");
       if (!btn) return;
-      switchTab(btn.getAttribute("data-tab"));
+      const tab = btn.getAttribute("data-tab");
+      if (tab !== state.activeTab) haptic("light");
+      switchTab(tab);
     });
   }
 
@@ -1169,6 +1220,9 @@ function bindEvents() {
   const chatInput = $("chat-input");
   if (chatInput) {
     chatInput.addEventListener("input", (event) => autoGrow(event.target));
+    chatInput.addEventListener("focus", () => {
+      setTimeout(scrollChat, 150);
+    });
     chatInput.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -1210,6 +1264,11 @@ function bindEvents() {
       if (event.target === videoModal) closeVideoModal();
     });
   }
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    const modal = $("video-modal");
+    if (modal && !modal.classList.contains("hidden")) closeVideoModal();
+  });
 
   const taskFilters = $("task-filters");
   if (taskFilters) {
@@ -1267,6 +1326,26 @@ async function bootstrap() {
   ]);
 }
 
+function applyTheme(tg) {
+  if (!tg) return;
+  const tp = tg.themeParams || {};
+  try {
+    document.documentElement.style.colorScheme = tg.colorScheme === "dark" ? "dark" : "light";
+    if (tp.bg_color && typeof tg.setBackgroundColor === "function") {
+      tg.setBackgroundColor(tp.bg_color);
+    }
+    const header = tp.secondary_bg_color || tp.bg_color;
+    if (header && typeof tg.setHeaderColor === "function") {
+      tg.setHeaderColor(header);
+    }
+    if (tp.secondary_bg_color && typeof tg.setBottomBarColor === "function") {
+      tg.setBottomBarColor(tp.secondary_bg_color);
+    }
+  } catch (err) {
+    /* ignore Telegram API errors */
+  }
+}
+
 function init() {
   const tg = window.Telegram && window.Telegram.WebApp;
   if (!tg || !tg.initData) {
@@ -1278,10 +1357,19 @@ function init() {
   try {
     tg.ready();
     tg.expand();
-    const tp = tg.themeParams || {};
-    if (tp.bg_color) {
-      if (typeof tg.setHeaderColor === "function") tg.setHeaderColor(tp.bg_color);
-      if (typeof tg.setBackgroundColor === "function") tg.setBackgroundColor(tp.bg_color);
+    if (typeof tg.disableVerticalSwipes === "function") tg.disableVerticalSwipes();
+    applyTheme(tg);
+    if (typeof tg.onEvent === "function") {
+      tg.onEvent("themeChanged", () => applyTheme(tg));
+      tg.onEvent("viewportChanged", () => {
+        if (state.activeTab === "chat") setTimeout(scrollChat, 60);
+      });
+    }
+    if (tg.BackButton && typeof tg.BackButton.onClick === "function") {
+      tg.BackButton.onClick(() => {
+        const modal = $("video-modal");
+        if (modal && !modal.classList.contains("hidden")) closeVideoModal();
+      });
     }
   } catch (err) {
     /* ignore Telegram API errors */

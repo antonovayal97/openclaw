@@ -25,18 +25,18 @@
           <button id="video-open" class="chip hidden" type="button">🎬 Видео</button>
           <button id="chat-refresh" class="chip" type="button">🔄 Обновить</button>
         </div>
-        <div id="chat-messages" class="messages"></div>
+        <div id="chat-messages" class="messages" role="log" aria-live="polite" aria-label="Сообщения"></div>
         <div id="attachment-row" class="attachment-row hidden"></div>
         <form id="chat-form" class="composer" autocomplete="off">
           <input id="file-input" type="file" class="hidden" accept="image/*,audio/*,.pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.json">
           <button id="attach-btn" class="composer-btn" type="button" aria-label="Прикрепить файл">📎</button>
-          <textarea id="chat-input" class="chat-input" rows="1" placeholder="Сообщение…"></textarea>
+          <textarea id="chat-input" class="chat-input" rows="1" placeholder="Сообщение…" aria-label="Сообщение" enterkeyhint="send"></textarea>
           <button id="send-btn" class="composer-btn send" type="submit" aria-label="Отправить">➤</button>
         </form>
       </section>
 
       <section id="tab-tasks" class="section">
-        <div class="chips" id="task-filters">
+        <div class="chips" id="task-filters" role="group" aria-label="Фильтр задач">
           <button class="chip active" type="button" data-view="all">Все</button>
           <button class="chip" type="button" data-view="today">Сегодня</button>
           <button class="chip" type="button" data-view="week">Неделя</button>
@@ -123,8 +123,8 @@
       </section>
     </main>
 
-    <nav class="tabbar" id="tabbar">
-      <button class="tab-btn active" type="button" data-tab="chat"><span class="tab-icon">💬</span><span>Чат</span></button>
+    <nav class="tabbar" id="tabbar" aria-label="Разделы">
+      <button class="tab-btn active" type="button" data-tab="chat" aria-current="page"><span class="tab-icon">💬</span><span>Чат</span></button>
       <button class="tab-btn" type="button" data-tab="tasks"><span class="tab-icon">✅</span><span>Задачи</span></button>
       <button class="tab-btn" type="button" data-tab="reminders"><span class="tab-icon">⏰</span><span>Напоминания</span></button>
       <button class="tab-btn" type="button" data-tab="subscription"><span class="tab-icon">💳</span><span>Подписка</span></button>
@@ -134,6 +134,7 @@
 
   <div id="video-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="video-modal-title">
     <div class="modal-card">
+      <div class="modal-handle" aria-hidden="true"></div>
       <div class="modal-head">
         <h3 id="video-modal-title">🎬 Генерация видео</h3>
         <button id="video-close" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
