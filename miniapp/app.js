@@ -633,8 +633,8 @@ function renderTasks() {
       const empty = document.createElement("div");
       empty.className = "empty-state";
       empty.textContent = state.taskView === "goals"
-        ? "Целей пока нет. Добавьте задачу с целью."
-        : "Задач нет. Добавьте первую задачу выше.";
+        ? "Целей пока нет. Создайте задачу с целью через чат."
+        : "Задач нет. Добавьте первую задачу через чат.";
       listEl.appendChild(empty);
     }
     return;
@@ -699,47 +699,6 @@ async function onTasksListClick(event) {
   }
 }
 
-async function onTaskSubmit(event) {
-  event.preventDefault();
-  const titleEl = $("task-title");
-  const title = titleEl.value.trim();
-  if (!title) {
-    toast("Введите название задачи", "error");
-    titleEl.focus();
-    return;
-  }
-
-  const due = $("task-due").value;
-  const goal = $("task-goal").value.trim();
-  const priority = $("task-priority").value;
-  const btn = event.submitter || event.target.querySelector('button[type="submit"]');
-  if (btn) btn.disabled = true;
-
-  try {
-    const data = await api("/tasks", {
-      method: "POST",
-      json: {
-        title: title,
-        priority: priority,
-        due_at_local: due || null,
-        goal: goal || null,
-      },
-    });
-    if (data && data.ok) {
-      event.target.reset();
-      $("task-priority").value = "medium";
-      await loadTasks();
-      toast("Задача добавлена");
-    } else {
-      toast((data && data.error) || "Не удалось создать задачу", "error");
-    }
-  } catch (err) {
-    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
-    toast((err && err.message) || "Ошибка", "error");
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
 
 function recurrenceLabel(rule) {
   if (!rule) return "";
@@ -779,7 +738,7 @@ function renderReminders() {
   if (!pending.length) {
     const empty = document.createElement("div");
     empty.className = "empty-state";
-    empty.textContent = "Напоминаний нет. Добавьте первое напоминание выше.";
+    empty.textContent = "Напоминаний нет. Добавьте первое напоминание через чат.";
     list.appendChild(empty);
     return;
   }
@@ -818,48 +777,6 @@ async function onRemindersListClick(event) {
   }
 }
 
-async function onReminderSubmit(event) {
-  event.preventDefault();
-  const textEl = $("reminder-text");
-  const dueEl = $("reminder-due");
-  const repeatEl = $("reminder-repeat");
-  const text = textEl.value.trim();
-  const due = dueEl.value;
-  const repeat = repeatEl ? repeatEl.value : "";
-
-  if (!text) {
-    toast("Введите текст напоминания", "error");
-    textEl.focus();
-    return;
-  }
-  if (!due) {
-    toast("Укажите время напоминания", "error");
-    dueEl.focus();
-    return;
-  }
-
-  const btn = event.submitter || event.target.querySelector('button[type="submit"]');
-  if (btn) btn.disabled = true;
-
-  try {
-    const data = await api("/reminders", {
-      method: "POST",
-      json: { text: text, due_at_local: due, recurrence: repeat || null },
-    });
-    if (data && data.ok) {
-      event.target.reset();
-      await loadReminders();
-      toast("Напоминание добавлено");
-    } else {
-      toast((data && data.error) || "Не удалось создать напоминание", "error");
-    }
-  } catch (err) {
-    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
-    toast((err && err.message) || "Ошибка", "error");
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
 
 function renderSubscription() {
   const me = state.me;
@@ -1210,6 +1127,12 @@ async function onDeleteAccount() {
   }
 }
 
+function openChatForAdd() {
+  switchTab("chat");
+  const input = $("chat-input");
+  if (input) input.focus();
+}
+
 function switchTab(tab) {
   state.activeTab = tab;
   document.querySelectorAll(".tab-btn").forEach((b) => {
@@ -1300,13 +1223,13 @@ function bindEvents() {
       loadTasks().catch(handleLoadError);
     });
   }
-  const taskForm = $("task-form");
-  if (taskForm) taskForm.addEventListener("submit", onTaskSubmit);
+  const taskAddChat = $("task-add-chat");
+  if (taskAddChat) taskAddChat.addEventListener("click", openChatForAdd);
   const tasksList = $("tasks-list");
   if (tasksList) tasksList.addEventListener("click", onTasksListClick);
 
-  const reminderForm = $("reminder-form");
-  if (reminderForm) reminderForm.addEventListener("submit", onReminderSubmit);
+  const reminderAddChat = $("reminder-add-chat");
+  if (reminderAddChat) reminderAddChat.addEventListener("click", openChatForAdd);
   const remindersList = $("reminders-list");
   if (remindersList) remindersList.addEventListener("click", onRemindersListClick);
 

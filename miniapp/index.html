@@ -43,56 +43,22 @@
           <button class="chip" type="button" data-view="goals">Цели</button>
         </div>
 
-        <form id="task-form" class="card form-card" autocomplete="off">
-          <h3>Новая задача</h3>
-          <label class="field">Название
-            <input id="task-title" type="text" required placeholder="Что нужно сделать?">
-          </label>
-          <div class="row">
-            <label class="field">Приоритет
-              <select id="task-priority">
-                <option value="low">Низкий</option>
-                <option value="medium" selected>Средний</option>
-                <option value="high">Высокий</option>
-                <option value="urgent">Срочный</option>
-              </select>
-            </label>
-            <label class="field">Срок
-              <input id="task-due" type="datetime-local">
-            </label>
-          </div>
-          <label class="field">Цель
-            <input id="task-goal" type="text" placeholder="Например, запуск проекта">
-          </label>
-          <button class="btn primary" type="submit">Добавить задачу</button>
-        </form>
+        <div class="card">
+          <h3>Добавление через чат</h3>
+          <p class="muted small">Напишите в чат, например: «Создай задачу завтра в 10:00 оплатить счёт».</p>
+          <button id="task-add-chat" class="btn primary" type="button">💬 Добавить в чате</button>
+        </div>
 
         <div id="goals-list" class="list"></div>
         <div id="tasks-list" class="list"></div>
       </section>
 
       <section id="tab-reminders" class="section">
-        <form id="reminder-form" class="card form-card" autocomplete="off">
-          <h3>Новое напоминание</h3>
-          <label class="field">Текст
-            <input id="reminder-text" type="text" required placeholder="О чём напомнить?">
-          </label>
-          <label class="field">Когда
-            <input id="reminder-due" type="datetime-local" required>
-          </label>
-          <label class="field">Повтор
-            <select id="reminder-repeat">
-              <option value="">Не повторять</option>
-              <option value="daily">Каждый день</option>
-              <option value="every:2d">Через день</option>
-              <option value="weekdays">По будням</option>
-              <option value="weekly">Каждую неделю</option>
-              <option value="monthly">Каждый месяц</option>
-              <option value="yearly">Каждый год</option>
-            </select>
-          </label>
-          <button class="btn primary" type="submit">Добавить напоминание</button>
-        </form>
+        <div class="card">
+          <h3>Добавление через чат</h3>
+          <p class="muted small">Напишите в чат, например: «Напомни завтра в 9:00 позвонить маме».</p>
+          <button id="reminder-add-chat" class="btn primary" type="button">💬 Добавить в чате</button>
+        </div>
 
         <div id="reminders-list" class="list"></div>
       </section>
