@@ -15,17 +15,26 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.reminder import Reminder, ReminderStatus
 from app.models.user import User
+from app.utils.recurrence import normalize_recurrence
 
 
 class ReminderService:
     async def create(
-        self, db: AsyncSession, user: User, text: str, due_at: datetime
+        self,
+        db: AsyncSession,
+        user: User,
+        text: str,
+        due_at: datetime,
+        recurrence: str | None = None,
     ) -> Reminder:
+        rule = normalize_recurrence(recurrence) if recurrence else None
         reminder = Reminder(
             user_id=user.id,
             text=text[:2000],
             due_at=due_at,
             status=ReminderStatus.PENDING.value,
+            recurrence=rule,
+            anchor_at=due_at if rule else None,
         )
         db.add(reminder)
         await db.commit()
@@ -99,6 +108,22 @@ class ReminderService:
         self, db: AsyncSession, reminder: Reminder, now: datetime | None = None
     ) -> None:
         reminder.status = ReminderStatus.SENT.value
+        reminder.sent_at = now or datetime.now(timezone.utc)
+        await db.commit()
+
+    async def reschedule(
+        self,
+        db: AsyncSession,
+        reminder: Reminder,
+        next_due_at: datetime,
+        now: datetime | None = None,
+    ) -> None:
+        """Move a repeating reminder to its next occurrence.
+
+        The status stays ``pending`` so the scheduler delivers it again;
+        ``sent_at`` records the most recent delivery.
+        """
+        reminder.due_at = next_due_at
         reminder.sent_at = now or datetime.now(timezone.utc)
         await db.commit()
 

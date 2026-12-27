@@ -328,6 +328,7 @@ class AssistantService:
                 "id": str(reminder.id),
                 "text": reminder.text,
                 "due_at": as_utc(reminder.due_at).isoformat(),
+                "recurrence": reminder.recurrence,
             }
             for reminder in created_reminders
         ]

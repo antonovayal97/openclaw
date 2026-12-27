@@ -80,6 +80,17 @@
           <label class="field">Когда
             <input id="reminder-due" type="datetime-local" required>
           </label>
+          <label class="field">Повтор
+            <select id="reminder-repeat">
+              <option value="">Не повторять</option>
+              <option value="daily">Каждый день</option>
+              <option value="every:2d">Через день</option>
+              <option value="weekdays">По будням</option>
+              <option value="weekly">Каждую неделю</option>
+              <option value="monthly">Каждый месяц</option>
+              <option value="yearly">Каждый год</option>
+            </select>
+          </label>
           <button class="btn primary" type="submit">Добавить напоминание</button>
         </form>
 

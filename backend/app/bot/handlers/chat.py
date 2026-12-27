@@ -34,6 +34,11 @@ from app.services.document_service import (
     is_image_document,
     is_legacy_document,
 )
+from app.utils.recurrence import (
+    describe_recurrence,
+    normalize_recurrence,
+    parse_recurrence_from_text,
+)
 from app.utils.reminder_text import (
     extract_reminder_directives,
     looks_like_reminder_request,
@@ -47,7 +52,12 @@ from app.utils.task_text import (
     strip_task_trigger,
 )
 from app.utils.text import split_message
-from app.utils.timeparse import format_local, parse_when, parse_when_prefix
+from app.utils.timeparse import (
+    format_local,
+    next_default_time,
+    parse_when,
+    parse_when_prefix,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -501,17 +511,20 @@ async def _create_reminders_from_ai(
     services: BotServices,
     user: User,
     user_text: str,
-    reminder_specs: list[tuple[str, str]],
+    reminder_specs: list,
 ) -> tuple[list, list[str]]:
     """Create reminders parsed from the agent reply (or a simple fallback).
 
+    Each spec is a ``(when, text[, recurrence])`` tuple (or ``ReminderSpec``).
     Returns ``(created_reminders, errors)``. Errors are user-facing strings.
     """
     created: list = []
     errors: list[str] = []
     now = datetime.now(timezone.utc)
 
-    async def _add_due(due_at: datetime, reminder_text: str) -> None:
+    async def _add_due(
+        due_at: datetime, reminder_text: str, recurrence: str | None = None
+    ) -> None:
         if due_at <= now:
             errors.append("Время напоминания уже прошло")
             return
@@ -525,30 +538,50 @@ async def _create_reminders_from_ai(
                 f"({services.settings.reminder_max_per_user})"
             )
             return
-        reminder = await services.reminders.create(db, user, reminder_text, due_at)
+        reminder = await services.reminders.create(
+            db, user, reminder_text, due_at, recurrence=recurrence
+        )
         created.append(reminder)
 
     if reminder_specs:
-        for when_text, reminder_text in reminder_specs:
+        for spec in reminder_specs:
+            when_text = spec[0]
+            reminder_text = spec[1]
+            recurrence = (
+                normalize_recurrence(spec[2])
+                if len(spec) > 2 and spec[2]
+                else None
+            )
             due_at = parse_when(when_text, user.timezone)
+            if due_at is None:
+                # Tolerate recurrence phrases in the when field ("каждый день в 9").
+                extra_rule, when_rest = parse_recurrence_from_text(when_text)
+                if extra_rule:
+                    recurrence = recurrence or extra_rule
+                if when_rest and when_rest != when_text:
+                    due_at = parse_when(when_rest, user.timezone)
+                if due_at is None and recurrence:
+                    due_at = next_default_time(user.timezone)
             if due_at is None:
                 errors.append(
                     f"Не удалось разобрать время: {html.escape(when_text)}"
                 )
                 continue
-            await _add_due(due_at, reminder_text)
+            await _add_due(due_at, reminder_text, recurrence)
         return created, errors
 
     # Fallback: the agent did not emit REMINDER:, but the user clearly asked
     # for a reminder. Try the deterministic parser on the user's text.
     if looks_like_reminder_request(user_text):
-        parsed = parse_when_prefix(
-            strip_reminder_trigger(user_text), user.timezone
-        )
+        remainder = strip_reminder_trigger(user_text)
+        recurrence, remainder = parse_recurrence_from_text(remainder)
+        parsed = parse_when_prefix(remainder, user.timezone)
         if parsed is not None:
             due_at, reminder_text = parsed
             if reminder_text:
-                await _add_due(due_at, reminder_text)
+                await _add_due(due_at, reminder_text, recurrence)
+        elif recurrence and remainder:
+            await _add_due(next_default_time(user.timezone), remainder, recurrence)
     return created, errors
 
 
@@ -842,9 +875,13 @@ async def _process(
             if created_reminders:
                 lines = ["⏰ <b>Напоминание создано</b>"]
                 for reminder in created_reminders:
+                    repeat_label = describe_recurrence(reminder.recurrence)
+                    suffix = (
+                        f" (🔁 {html.escape(repeat_label)})" if repeat_label else ""
+                    )
                     lines.append(
                         f"• <b>{format_local(reminder.due_at, user.timezone)}</b> — "
-                        f"{html.escape(reminder.text)}"
+                        f"{html.escape(reminder.text)}{suffix}"
                     )
                 await message.answer("\n".join(lines))
             if reminder_errors:

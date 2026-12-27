@@ -220,7 +220,7 @@ graph TD
 | `backend/app/services/subscription_service.py` | Подписки, продление, отмена, блокировка |
 | `backend/app/services/memory_service.py` | История диалогов, настройки, язык, инструкции |
 | `backend/app/services/payment_provider.py` | Абстракция PaymentProvider + заглушка |
-| `backend/app/services/reminder_service.py` | CRUD напоминаний, выборка due, очистка |
+| `backend/app/services/reminder_service.py` | CRUD напоминаний, выборка due, перенос повторяющихся, очистка |
 | `backend/app/services/task_service.py` | CRUD задач, планы на день/неделю, цели, просроченные |
 | `backend/app/services/digest_service.py` | Сводка использования/подписки, расписание дайджестов |
 | `backend/app/services/scheduler_service.py` | Фоновый планировщик: напоминания, просроченные задачи, окончание подписки, дайджесты |
@@ -234,7 +234,7 @@ graph TD
 | `backend/app/middleware/` | Rate limit, security headers, логирование |
 | `backend/app/security/` | Хеш паролей (argon2), JWT/сессии, CSRF, подпись webhook |
 | `backend/app/utils/` | Хелперы (пагинация, время, разбиение сообщений, `timeparse.py`, `reminder_text.py`, `task_text.py`) |
-| `backend/migrations/` | Alembic: env.py, versions/ (0001..0007) |
+| `backend/migrations/` | Alembic: env.py, versions/ (0001..0008) |
 
 ### admin/
 | Файл | Назначение |
@@ -264,7 +264,7 @@ graph TD
 | `tests/test_security.py` | CSRF, подпись webhook, rate limit, path traversal |
 | `tests/test_sessions.py` | Изоляция сессий, ротация key, недоверие клиентскому вводу |
 | `tests/test_usage.py` | Лимиты, счётчики, повторная обработка webhook |
-| `tests/test_reminders.py` | Парсинг времени, напоминания, планировщик, дайджесты, админ-API |
+| `tests/test_reminders.py` | Парсинг времени, повторяющиеся напоминания, напоминания, планировщик, дайджесты, админ-API |
 | `tests/test_tasks.py` | Планировщик задач: парсинг, сервис, scheduler, GDPR, admin |
 | `tests/test_documents.py` | Извлечение PDF/DOCX/XLSX/PPTX, OCR сканов, ошибки парсинга |
 | `tests/test_ocr.py` | OCR-сервис: успех, ошибки, таймаут, отключённое состояние |

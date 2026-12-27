@@ -26,6 +26,7 @@ class TaskCreateRequest(BaseModel):
 class ReminderCreateRequest(BaseModel):
     text: str
     due_at_local: str
+    recurrence: str | None = None
 
 
 class CheckoutRequest(BaseModel):

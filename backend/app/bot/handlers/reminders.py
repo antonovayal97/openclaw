@@ -23,9 +23,11 @@ from aiogram.types import (
 
 from app.bot.common import get_user_by_telegram
 from app.bot.context import BotServices
+from app.utils.recurrence import describe_recurrence, parse_recurrence_from_text
 from app.utils.timeparse import (
     format_local,
     is_valid_timezone,
+    next_default_time,
     parse_when_prefix,
 )
 
@@ -38,7 +40,12 @@ REMIND_USAGE = (
     "• <code>/remind через 10 минут позвонить маме</code>\n"
     "• <code>/remind завтра 09:00 оплатить счёт</code>\n"
     "• <code>/remind 26.12.2026 18:30 встреча</code>\n"
-    "• <code>/remind 2h проверить почту</code>\n\n"
+    "• <code>/remind 2h проверить почту</code>\n"
+    "• <code>/remind каждый день 09:00 принять витамины</code>\n"
+    "• <code>/remind через день 10:00 вынести мусор</code>\n"
+    "• <code>/remind по будням 08:30 зарядка</code>\n\n"
+    "Повторы: каждый день, через день, каждые N дней, по будням, "
+    "каждую неделю, каждый месяц, ежегодно.\n"
     "Список: /reminders\n"
     "Часовой пояс: /timezone"
 )
@@ -59,7 +66,11 @@ def _render_reminders(
     buttons: list[list[InlineKeyboardButton]] = []
     for index, reminder in enumerate(reminders, 1):
         local = format_local(reminder.due_at, tz_name)
-        lines.append(f"{index}. <b>{local}</b> — {html.escape(reminder.text)}")
+        repeat_label = describe_recurrence(reminder.recurrence)
+        suffix = f" (🔁 {html.escape(repeat_label)})" if repeat_label else ""
+        lines.append(
+            f"{index}. <b>{local}</b> — {html.escape(reminder.text)}{suffix}"
+        )
         buttons.append(
             [
                 InlineKeyboardButton(
@@ -131,17 +142,22 @@ async def cmd_remind(message: Message, services: BotServices) -> None:
             await message.answer("Сначала выполните /start")
             return
 
-        parsed = parse_when_prefix(args, user.timezone)
+        recurrence, remainder = parse_recurrence_from_text(args)
+        parsed = parse_when_prefix(remainder, user.timezone)
         if parsed is None:
-            await message.answer(
-                "⚠️ Не понял время. Примеры:\n"
-                "• <code>/remind через 10 минут позвонить</code>\n"
-                "• <code>/remind завтра 09:00 оплатить счёт</code>\n"
-                "• <code>/remind 26.12.2026 18:30 встреча</code>"
-            )
-            return
-
-        due_at, text = parsed
+            if recurrence and remainder:
+                due_at, text = next_default_time(user.timezone), remainder
+            else:
+                await message.answer(
+                    "⚠️ Не понял время. Примеры:\n"
+                    "• <code>/remind через 10 минут позвонить</code>\n"
+                    "• <code>/remind завтра 09:00 оплатить счёт</code>\n"
+                    "• <code>/remind 26.12.2026 18:30 встреча</code>\n"
+                    "• <code>/remind каждый день 09:00 принять витамины</code>"
+                )
+                return
+        else:
+            due_at, text = parsed
         if not text:
             await message.answer("⚠️ Добавьте текст напоминания после времени.")
             return
@@ -160,11 +176,17 @@ async def cmd_remind(message: Message, services: BotServices) -> None:
             )
             return
 
-        reminder = await services.reminders.create(db, user, text, due_at)
+        reminder = await services.reminders.create(
+            db, user, text, due_at, recurrence=recurrence
+        )
         local_due = format_local(due_at, user.timezone)
+        repeat_label = describe_recurrence(recurrence)
+        repeat_suffix = (
+            f", 🔁 {html.escape(repeat_label)}" if repeat_label else ""
+        )
         await message.answer(
             f"✅ Напоминание создано на <b>{local_due}</b> "
-            f"({html.escape(user.timezone)}):\n"
+            f"({html.escape(user.timezone)}{repeat_suffix}):\n"
             f"{html.escape(reminder.text)}"
         )
 

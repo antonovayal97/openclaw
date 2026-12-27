@@ -1,9 +1,11 @@
 """Background scheduler: reminders, subscription expiry notices, digests.
 
 Runs inside the bot process as a single asyncio task. Every tick is
-idempotent: reminders move out of ``pending``, subscription reminders set
-``expiry_reminder_sent_at``, and digests set ``last_digest_at``. A restart
-therefore never re-sends an already delivered notification.
+idempotent: one-off reminders move out of ``pending``, repeating reminders
+are moved to their next ``due_at`` (status stays ``pending``), subscription
+reminders set ``expiry_reminder_sent_at``, and digests set
+``last_digest_at``. A restart therefore never re-sends an already delivered
+notification.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from app.services.reminder_service import ReminderService
 from app.services.subscription_service import SubscriptionService
 from app.services.task_service import TaskService
 from app.services.usage_service import UsageService
+from app.utils.recurrence import describe_recurrence, next_occurrence
 from app.utils.timeparse import format_local
 from app.utils.webapp import open_app_keyboard
 
@@ -118,6 +121,9 @@ class SchedulerService:
                     "⏰ <b>Напоминание</b>\n\n"
                     f"{html.escape(reminder.text)}"
                 )
+                repeat_label = describe_recurrence(reminder.recurrence)
+                if repeat_label:
+                    text += f"\n\n🔁 {html.escape(repeat_label)}"
                 try:
                     await self._bot.send_message(
                         user.telegram_id,
@@ -133,7 +139,17 @@ class SchedulerService:
                     )
                     await self._reminders.mark_failed(db, reminder)
                     continue
-                await self._reminders.mark_sent(db, reminder, now)
+                next_due = next_occurrence(
+                    reminder.due_at,
+                    reminder.recurrence,
+                    user.timezone,
+                    now,
+                    anchor_at=reminder.anchor_at,
+                )
+                if next_due is not None:
+                    await self._reminders.reschedule(db, reminder, next_due, now)
+                else:
+                    await self._reminders.mark_sent(db, reminder, now)
 
     # ------------------------------------------------------------------
     # Overdue tasks

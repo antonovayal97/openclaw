@@ -278,3 +278,23 @@ def parse_when(
     """Parse a time expression and return the UTC-aware datetime."""
     parsed = parse_when_prefix(text, tz_name, now)
     return parsed[0] if parsed else None
+
+
+def next_default_time(
+    tz_name: str = DEFAULT_TZ,
+    now: datetime | None = None,
+    hour: int = DEFAULT_REMINDER_HOUR,
+) -> datetime:
+    """Return the next ``hour``:00 in the user's timezone (UTC-aware).
+
+    Used as the first occurrence for repeating reminders when no explicit
+    time was given ("напоминай каждый день пить воду" -> next 09:00).
+    """
+    tz = get_timezone(tz_name)
+    now_utc = as_utc(now) if now is not None else datetime.now(timezone.utc)
+    now_local = now_utc.astimezone(tz)
+    candidate = now_local.replace(hour=hour, minute=0, second=0, microsecond=0)
+    if candidate <= now_local:
+        candidate = candidate + timedelta(days=1)
+        candidate = candidate.replace(hour=hour, minute=0, second=0, microsecond=0)
+    return candidate.astimezone(timezone.utc)

@@ -489,7 +489,9 @@ async function sendChat() {
 
       for (const r of data.created_reminders || []) {
         appendSystem(
-          "⏰ Напоминание создано: " + (r.text || "") + (r.due_at ? " — " + fmtDate(r.due_at) : "")
+          "⏰ Напоминание создано: " + (r.text || "") +
+          (r.due_at ? " — " + fmtDate(r.due_at) : "") +
+          (r.recurrence ? " (🔁 " + recurrenceLabel(r.recurrence) + ")" : "")
         );
       }
       for (const t of data.created_tasks || []) {
@@ -739,6 +741,29 @@ async function onTaskSubmit(event) {
   }
 }
 
+function recurrenceLabel(rule) {
+  if (!rule) return "";
+  const labels = {
+    daily: "каждый день",
+    weekdays: "по будням",
+    weekly: "каждую неделю",
+    monthly: "каждый месяц",
+    yearly: "каждый год",
+  };
+  if (labels[rule]) return labels[rule];
+  const m = /^every:(\d+)([dw])$/.exec(rule);
+  if (m) {
+    const n = parseInt(m[1], 10);
+    if (m[2] === "d") {
+      if (n === 2) return "через день";
+      if (n === 1) return "каждый день";
+      return "каждые " + n + " дн.";
+    }
+    return n === 1 ? "каждую неделю" : "каждые " + n + " нед.";
+  }
+  return rule;
+}
+
 async function loadReminders() {
   const data = await api("/reminders");
   state.reminders = (data && data.reminders) || [];
@@ -762,12 +787,15 @@ function renderReminders() {
   for (const r of pending) {
     const card = document.createElement("div");
     card.className = "task-card reminder-card";
+    const repeatMeta = r.recurrence
+      ? '<span>🔁 ' + esc(recurrenceLabel(r.recurrence)) + "</span>"
+      : "";
     card.innerHTML =
       '<div class="task-head">' +
         '<div class="task-title">' + esc(r.text || "") + "</div>" +
         '<button class="icon-btn" type="button" data-action="cancel" data-id="' + esc(r.id) + '" aria-label="Отменить">✕</button>' +
       "</div>" +
-      '<div class="task-meta"><span>⏰ ' + esc(fmtDate(r.due_at)) + "</span></div>";
+      '<div class="task-meta"><span>⏰ ' + esc(fmtDate(r.due_at)) + "</span>" + repeatMeta + "</div>";
     list.appendChild(card);
   }
 }
@@ -794,8 +822,10 @@ async function onReminderSubmit(event) {
   event.preventDefault();
   const textEl = $("reminder-text");
   const dueEl = $("reminder-due");
+  const repeatEl = $("reminder-repeat");
   const text = textEl.value.trim();
   const due = dueEl.value;
+  const repeat = repeatEl ? repeatEl.value : "";
 
   if (!text) {
     toast("Введите текст напоминания", "error");
@@ -814,7 +844,7 @@ async function onReminderSubmit(event) {
   try {
     const data = await api("/reminders", {
       method: "POST",
-      json: { text: text, due_at_local: due },
+      json: { text: text, due_at_local: due, recurrence: repeat || null },
     });
     if (data && data.ok) {
       event.target.reset();

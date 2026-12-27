@@ -25,6 +25,7 @@ from app.schemas.miniapp import (
 )
 from app.security import validate_init_data
 from app.services.container import CoreServices
+from app.utils.recurrence import normalize_recurrence
 from app.utils.timeparse import as_utc, get_timezone, is_valid_timezone
 
 logger = logging.getLogger(__name__)
@@ -144,6 +145,7 @@ def _serialize_reminder(reminder) -> dict:
         "text": reminder.text,
         "due_at": _iso(reminder.due_at),
         "status": reminder.status,
+        "recurrence": reminder.recurrence,
         "created_at": _iso(reminder.created_at),
     }
 
@@ -422,6 +424,12 @@ async def create_reminder(
     due_at = _parse_local_datetime(payload.due_at_local, user.timezone)
     if due_at is None:
         raise HTTPException(status_code=400, detail="Некорректная дата")
+    raw_recurrence = (payload.recurrence or "").strip()
+    recurrence = normalize_recurrence(raw_recurrence) if raw_recurrence else None
+    if raw_recurrence and recurrence is None:
+        raise HTTPException(
+            status_code=400, detail="Некорректный повтор напоминания"
+        )
     now = datetime.now(timezone.utc)
     if due_at <= now:
         raise HTTPException(status_code=400, detail="Время уже прошло")
@@ -434,7 +442,9 @@ async def create_reminder(
                 f"({settings.reminder_max_per_user})"
             ),
         )
-    reminder = await services.reminders.create(db, user, text, due_at)
+    reminder = await services.reminders.create(
+        db, user, text, due_at, recurrence=recurrence
+    )
     return {"ok": True, "reminder": _serialize_reminder(reminder)}
 
 

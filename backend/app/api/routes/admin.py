@@ -534,6 +534,7 @@ async def list_reminders(
                 "text": r.text,
                 "due_at": r.due_at.isoformat() if r.due_at else None,
                 "status": r.status,
+                "recurrence": r.recurrence,
                 "created_at": r.created_at.isoformat() if r.created_at else None,
                 "sent_at": r.sent_at.isoformat() if r.sent_at else None,
             }

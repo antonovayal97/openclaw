@@ -311,6 +311,55 @@ async def test_miniapp_reminders_crud(client):
     assert resp.status_code == 400, resp.text
 
 
+async def test_miniapp_repeating_reminder(client):
+    tid = next_telegram_id()
+    headers = auth_headers(tid)
+
+    resp = await client.post(
+        "/api/miniapp/reminders",
+        json={
+            "text": "Принять витамины",
+            "due_at_local": "2030-01-02T10:30",
+            "recurrence": "daily",
+        },
+        headers=headers,
+    )
+    body = _assert_ok(resp)
+    reminder = _payload_dict(body, "reminder")
+    assert reminder.get("recurrence") == "daily"
+    reminder_id = _extract_id(body, "reminder")
+
+    resp = await client.get("/api/miniapp/reminders", headers=headers)
+    reminders = _extract_list(resp.json(), "reminders")
+    stored = [r for r in reminders if str(r.get("id")) == reminder_id]
+    assert stored and stored[0].get("recurrence") == "daily"
+
+    # Aliases are canonicalized on the way in.
+    resp = await client.post(
+        "/api/miniapp/reminders",
+        json={
+            "text": "Через день",
+            "due_at_local": "2030-01-02T10:30",
+            "recurrence": "через день",
+        },
+        headers=headers,
+    )
+    body = _assert_ok(resp)
+    assert _payload_dict(body, "reminder").get("recurrence") == "every:2d"
+
+    # Unknown recurrence rules are rejected.
+    resp = await client.post(
+        "/api/miniapp/reminders",
+        json={
+            "text": "Каждый час",
+            "due_at_local": "2030-01-02T10:30",
+            "recurrence": "каждый час",
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 400, resp.text
+
+
 async def test_miniapp_settings_patch_and_validation(client):
     tid = next_telegram_id()
     headers = auth_headers(tid)

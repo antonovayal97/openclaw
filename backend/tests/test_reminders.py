@@ -21,6 +21,12 @@ from app.services.reminder_service import ReminderService
 from app.services.scheduler_service import SchedulerService
 from app.services.subscription_service import SubscriptionService
 from app.services.usage_service import UsageService
+from app.utils.recurrence import (
+    describe_recurrence,
+    next_occurrence,
+    normalize_recurrence,
+    parse_recurrence_from_text,
+)
 from app.utils.reminder_text import (
     build_reminder_directive,
     extract_reminder_directives,
@@ -28,10 +34,12 @@ from app.utils.reminder_text import (
     strip_reminder_trigger,
 )
 from app.utils.timeparse import (
+    as_utc,
     format_local,
     format_local_date,
     get_timezone,
     is_valid_timezone,
+    next_default_time,
     parse_when,
     parse_when_prefix,
 )
@@ -184,7 +192,7 @@ def test_extract_reminder_directives_pipe():
     )
     cleaned, reminders = extract_reminder_directives(reply)
     assert cleaned == "Хорошо, напомню."
-    assert reminders == [("2026-12-26T09:00:00+03:00", "позвонить маме")]
+    assert reminders == [("2026-12-26T09:00:00+03:00", "позвонить маме", None)]
 
 
 def test_extract_reminder_directives_json_and_multiple():
@@ -196,8 +204,8 @@ def test_extract_reminder_directives_json_and_multiple():
     cleaned, reminders = extract_reminder_directives(reply)
     assert cleaned == "Готово."
     assert reminders == [
-        ("2026-12-26T09:00:00+03:00", "встреча"),
-        ("завтра 10:00", "позвонить"),
+        ("2026-12-26T09:00:00+03:00", "встреча", None),
+        ("завтра 10:00", "позвонить", None),
     ]
 
 
@@ -205,7 +213,7 @@ def test_extract_reminder_directives_json_with_pipe():
     reply = 'REMINDER: {"when": "2026-12-26T09:00:00+03:00", "text": "a | b"}'
     cleaned, reminders = extract_reminder_directives(reply)
     assert cleaned == ""
-    assert reminders == [("2026-12-26T09:00:00+03:00", "a | b")]
+    assert reminders == [("2026-12-26T09:00:00+03:00", "a | b", None)]
 
 
 def test_extract_reminder_directives_drops_malformed_english():
@@ -230,6 +238,150 @@ def test_build_reminder_directive_contains_time_and_tz():
     assert "2026-12-25T12:00:00Z" in directive
     assert "Europe/Moscow" in directive
     assert "2026-12-25 15:00" in directive
+    assert "repeat=" in directive
+
+
+def test_extract_reminder_directives_with_repeat_pipe():
+    reply = (
+        "Хорошо.\n"
+        "REMINDER: 2026-12-26T09:00:00+03:00 | принять витамины | repeat=daily\n"
+        "REMINDER: завтра 10:00 | вынести мусор | repeat=every:2d"
+    )
+    cleaned, reminders = extract_reminder_directives(reply)
+    assert cleaned == "Хорошо."
+    assert reminders == [
+        ("2026-12-26T09:00:00+03:00", "принять витамины", "daily"),
+        ("завтра 10:00", "вынести мусор", "every:2d"),
+    ]
+
+
+def test_extract_reminder_directives_with_repeat_json():
+    reply = (
+        'REMINDER: {"when": "2026-12-26T09:00:00+03:00", '
+        '"text": "зарядка", "repeat": "по будням"}'
+    )
+    cleaned, reminders = extract_reminder_directives(reply)
+    assert cleaned == ""
+    assert reminders == [("2026-12-26T09:00:00+03:00", "зарядка", "weekdays")]
+
+
+def test_extract_reminder_directives_keeps_pipe_in_repeating_text():
+    reply = "REMINDER: завтра 10:00 | a | b | repeat=weekly"
+    cleaned, reminders = extract_reminder_directives(reply)
+    assert cleaned == ""
+    assert reminders == [("завтра 10:00", "a | b", "weekly")]
+
+
+# ----------------------------------------------------------------------
+# Recurrence
+# ----------------------------------------------------------------------
+
+
+def test_normalize_recurrence_aliases():
+    assert normalize_recurrence("каждый день") == "daily"
+    assert normalize_recurrence("daily") == "daily"
+    assert normalize_recurrence("через день") == "every:2d"
+    assert normalize_recurrence("every other day") == "every:2d"
+    assert normalize_recurrence("каждые 3 дня") == "every:3d"
+    assert normalize_recurrence("every 2 weeks") == "every:2w"
+    assert normalize_recurrence("по будням") == "weekdays"
+    assert normalize_recurrence("каждую неделю") == "weekly"
+    assert normalize_recurrence("каждый месяц") == "monthly"
+    assert normalize_recurrence("ежегодно") == "yearly"
+    assert normalize_recurrence("repeat=daily") == "daily"
+    assert normalize_recurrence("none") is None
+    assert normalize_recurrence("") is None
+    assert normalize_recurrence("каждый час") is None
+
+
+def test_parse_recurrence_from_text():
+    rule, rest = parse_recurrence_from_text("каждый день в 9 принимать витамины")
+    assert rule == "daily"
+    assert rest == "в 9 принимать витамины"
+
+    rule, rest = parse_recurrence_from_text("через день в 10 вынести мусор")
+    assert rule == "every:2d"
+    assert rest == "в 10 вынести мусор"
+
+    rule, rest = parse_recurrence_from_text("по будням 08:30 зарядка")
+    assert rule == "weekdays"
+    assert rest == "08:30 зарядка"
+
+    rule, rest = parse_recurrence_from_text("каждые 3 недели позвонить")
+    assert rule == "every:3w"
+    assert rest == "позвонить"
+
+    # "через 10 минут" is a one-off relative time, not a recurrence.
+    rule, rest = parse_recurrence_from_text("через 10 минут позвонить")
+    assert rule is None
+    assert rest == "через 10 минут позвонить"
+
+
+def test_next_occurrence_daily_and_every_other_day():
+    due = datetime(2026, 12, 25, 6, 0, tzinfo=timezone.utc)  # 09:00 MSK
+    nxt = next_occurrence(due, "daily", "Europe/Moscow", now=due)
+    assert nxt == datetime(2026, 12, 26, 6, 0, tzinfo=timezone.utc)
+
+    nxt = next_occurrence(
+        due, "every:2d", "Europe/Moscow", now=due + timedelta(hours=1)
+    )
+    assert nxt == datetime(2026, 12, 27, 6, 0, tzinfo=timezone.utc)
+
+
+def test_next_occurrence_skips_missed_days():
+    due = datetime(2026, 12, 20, 6, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
+    nxt = next_occurrence(due, "daily", "UTC", now=now)
+    assert nxt == datetime(2026, 12, 26, 6, 0, tzinfo=timezone.utc)
+
+
+def test_next_occurrence_weekdays_skips_weekend():
+    friday = datetime(2026, 12, 25, 6, 0, tzinfo=timezone.utc)
+    assert friday.weekday() == 4
+    nxt = next_occurrence(friday, "weekdays", "UTC", now=friday)
+    assert nxt == datetime(2026, 12, 28, 6, 0, tzinfo=timezone.utc)
+
+
+def test_next_occurrence_monthly_clamps_and_keeps_anchor_day():
+    jan31 = datetime(2026, 1, 31, 9, 0, tzinfo=timezone.utc)
+    feb28 = next_occurrence(jan31, "monthly", "UTC", now=jan31)
+    assert feb28 == datetime(2026, 2, 28, 9, 0, tzinfo=timezone.utc)
+    # The clamped February date must not shift March to the 28th.
+    mar31 = next_occurrence(
+        feb28, "monthly", "UTC", now=feb28, anchor_at=jan31
+    )
+    assert mar31 == datetime(2026, 3, 31, 9, 0, tzinfo=timezone.utc)
+
+
+def test_next_occurrence_yearly_leap_day():
+    leap = datetime(2028, 2, 29, 9, 0, tzinfo=timezone.utc)
+    nxt = next_occurrence(leap, "yearly", "UTC", now=leap)
+    assert nxt == datetime(2029, 2, 28, 9, 0, tzinfo=timezone.utc)
+
+
+def test_next_occurrence_one_off_is_none():
+    due = datetime(2026, 12, 25, 6, 0, tzinfo=timezone.utc)
+    assert next_occurrence(due, None, "UTC", now=due) is None
+
+
+def test_describe_recurrence():
+    assert describe_recurrence("daily") == "каждый день"
+    assert describe_recurrence("every:2d") == "через день"
+    assert describe_recurrence("every:5d") == "каждые 5 дней"
+    assert describe_recurrence("weekdays") == "по будням"
+    assert describe_recurrence("every:2w") == "каждые 2 недели"
+    assert describe_recurrence(None) == ""
+
+
+def test_next_default_time():
+    now = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
+    assert next_default_time("UTC", now) == datetime(
+        2026, 12, 26, 9, 0, tzinfo=timezone.utc
+    )
+    # 12:00 UTC = 15:00 MSK, so the next 09:00 local is tomorrow.
+    assert next_default_time("Europe/Moscow", now) == datetime(
+        2026, 12, 26, 6, 0, tzinfo=timezone.utc
+    )
 
 
 def test_migration_revision_ids_fit_alembic_version():
@@ -385,6 +537,59 @@ async def test_create_reminders_from_ai_specs(db, user):
     )
     assert len(created) == 1
     assert created[0].text == "позвонить маме"
+    assert created[0].recurrence is None
+    assert errors == []
+
+
+async def test_create_reminders_from_ai_with_recurrence(db, user):
+    services = SimpleNamespace(
+        reminders=ReminderService(), settings=get_settings()
+    )
+    future = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+    created, errors = await _create_reminders_from_ai(
+        db,
+        services,
+        user,
+        "напоминай каждый день пить воду",
+        [(future, "пить воду", "daily")],
+    )
+    assert len(created) == 1
+    assert created[0].recurrence == "daily"
+    assert created[0].anchor_at is not None
+    assert errors == []
+
+
+async def test_create_reminders_from_ai_fallback_recurrence(db, user):
+    services = SimpleNamespace(
+        reminders=ReminderService(), settings=get_settings()
+    )
+    created, errors = await _create_reminders_from_ai(
+        db,
+        services,
+        user,
+        "напомни через день в 10 вынести мусор",
+        [],
+    )
+    assert len(created) == 1
+    assert created[0].recurrence == "every:2d"
+    assert created[0].text == "вынести мусор"
+    assert errors == []
+
+
+async def test_create_reminders_from_ai_recurrence_without_time(db, user):
+    services = SimpleNamespace(
+        reminders=ReminderService(), settings=get_settings()
+    )
+    created, errors = await _create_reminders_from_ai(
+        db,
+        services,
+        user,
+        "напоминай каждый день принимать витамины",
+        [],
+    )
+    assert len(created) == 1
+    assert created[0].recurrence == "daily"
+    assert created[0].text == "принимать витамины"
     assert errors == []
 
 
@@ -575,6 +780,84 @@ async def test_scheduler_delivers_due_reminder(db, user):
     await db.refresh(reminder)
     assert reminder.status == ReminderStatus.SENT.value
     assert reminder.sent_at is not None
+
+
+async def test_scheduler_reschedules_repeating_reminder(db, user):
+    bot = FakeBot()
+    scheduler = _scheduler(bot)
+    svc = ReminderService()
+    due = datetime(2026, 12, 25, 9, 0, tzinfo=timezone.utc)
+    reminder = await svc.create(
+        db,
+        user,
+        "принять витамины",
+        due,
+        recurrence="daily",
+    )
+
+    await scheduler.run_once(now=due + timedelta(seconds=5))
+
+    assert any(
+        chat_id == user.telegram_id
+        and "принять витамины" in text
+        and "каждый день" in text
+        for chat_id, text, _ in bot.messages
+    )
+    await db.refresh(reminder)
+    assert reminder.status == ReminderStatus.PENDING.value
+    assert as_utc(reminder.due_at) == datetime(
+        2026, 12, 26, 9, 0, tzinfo=timezone.utc
+    )
+    assert reminder.sent_at is not None
+
+    # The next tick before the new due time must not resend.
+    await scheduler.run_once(now=due + timedelta(hours=1))
+    assert (
+        len(
+            [
+                m
+                for m in bot.messages
+                if m[0] == user.telegram_id and "принять витамины" in m[1]
+            ]
+        )
+        == 1
+    )
+
+    # Once the next due time arrives it is delivered again.
+    next_due = datetime(2026, 12, 26, 9, 0, tzinfo=timezone.utc)
+    await scheduler.run_once(now=next_due + timedelta(seconds=1))
+    assert (
+        len(
+            [
+                m
+                for m in bot.messages
+                if m[0] == user.telegram_id and "принять витамины" in m[1]
+            ]
+        )
+        == 2
+    )
+    await db.refresh(reminder)
+    assert as_utc(reminder.due_at) == datetime(
+        2026, 12, 27, 9, 0, tzinfo=timezone.utc
+    )
+
+
+async def test_scheduler_keeps_monthly_anchor_day(db, user):
+    bot = FakeBot()
+    scheduler = _scheduler(bot)
+    svc = ReminderService()
+    jan31 = datetime(2026, 1, 31, 9, 0, tzinfo=timezone.utc)
+    reminder = await svc.create(
+        db, user, "оплатить счёт", jan31, recurrence="monthly"
+    )
+
+    feb28 = datetime(2026, 2, 28, 9, 0, tzinfo=timezone.utc)
+    await scheduler.run_once(now=feb28)
+    await db.refresh(reminder)
+    assert as_utc(reminder.due_at) == datetime(
+        2026, 3, 31, 9, 0, tzinfo=timezone.utc
+    )
+    assert reminder.status == ReminderStatus.PENDING.value
 
 
 async def test_scheduler_marks_failed_for_blocked_user(db, user):
@@ -816,10 +1099,19 @@ async def test_admin_reminders_endpoint(admin_client, db, user):
     await svc.create(
         db, user, "admin visible", datetime.now(timezone.utc) + timedelta(hours=1)
     )
+    await svc.create(
+        db,
+        user,
+        "admin repeating",
+        datetime.now(timezone.utc) + timedelta(hours=1),
+        recurrence="daily",
+    )
     response = await admin_client.get("/api/admin/reminders")
     assert response.status_code == 200
     data = response.json()["reminders"]
     assert any(r["text"] == "admin visible" for r in data)
+    repeating = [r for r in data if r["text"] == "admin repeating"]
+    assert repeating and repeating[0]["recurrence"] == "daily"
 
 
 async def test_admin_settings_digest_fields(admin_client):

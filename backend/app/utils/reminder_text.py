@@ -5,9 +5,16 @@ reminder request) to append a machine-readable line:
 
     REMINDER: <ISO-8601 datetime with offset> | <reminder text>
 
+For repeating reminders an optional third segment with ``repeat=<rule>`` is
+appended (``repeat=daily``, ``repeat=every:2d``, ``repeat=weekdays``, ...;
+see :mod:`app.utils.recurrence`):
+
+    REMINDER: 2026-12-26T09:00:00+03:00 | принять витамины | repeat=daily
+
 The bot extracts and strips these lines, creates the reminders, and shows a
 confirmation. A deterministic fallback handles simple command-like phrasings
-("напомни через 10 минут ...") if the agent did not emit the line.
+("напомни через 10 минут ...", "напоминай каждый день в 9 ...") if the agent
+did not emit the line.
 """
 
 from __future__ import annotations
@@ -15,7 +22,9 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime, timezone
+from typing import NamedTuple
 
+from app.utils.recurrence import normalize_recurrence
 from app.utils.timeparse import as_utc, get_timezone
 
 REMINDER_TRIGGER_RE = re.compile(
@@ -31,18 +40,37 @@ REMINDER_PREFIX_RE = re.compile(
     r"^\s*(?:REMINDER|НАПОМИНАНИЕ)\s*:\s*(.+?)\s*$",
     re.IGNORECASE,
 )
+REPEAT_FIELD_RE = re.compile(r"(?i)^repeat\s*[=:]\s*(.+?)\s*$")
 
 REMINDER_DIRECTIVE = (
     "[Системно (ClawSaaS): напоминания. Если пользователь просит создать "
     "напоминание (например, «напомни завтра в 9 про встречу»), добавь в конец "
     "ответа отдельную строку строго в формате:\n"
     "REMINDER: <дата-время ISO-8601 с часовым поясом> | <текст напоминания>\n"
+    "Если пользователь просит повторяющееся напоминание («каждый день», "
+    "«через день», «по будням», «каждую неделю», «каждый месяц», «каждый "
+    "год»), добавь третий параметр repeat:\n"
+    "REMINDER: <дата-время ISO-8601> | <текст напоминания> | "
+    "repeat=<daily|weekdays|weekly|monthly|yearly|every:Nd|every:Nw>\n"
+    "repeat=daily — каждый день, every:2d — через день, every:Nd — каждые N "
+    "дней, every:Nw — каждые N недель. Первое время — ближайший будущий "
+    "момент срабатывания.\n"
     "Текущее время (UTC): {now_utc}\n"
     "Часовой пояс пользователя: {tz}\n"
     "Текущее локальное время пользователя: {now_local}\n"
-    "Пример: REMINDER: 2026-12-26T09:00:00+03:00 | позвонить маме\n"
+    "Примеры:\n"
+    "REMINDER: 2026-12-26T09:00:00+03:00 | позвонить маме\n"
+    "REMINDER: 2026-12-26T09:00:00+03:00 | принять витамины | repeat=daily\n"
     "Не добавляй эту строку, если пользователь не просит напоминание.]"
 )
+
+
+class ReminderSpec(NamedTuple):
+    """One ``REMINDER:`` directive parsed from an agent reply."""
+
+    when: str
+    text: str
+    recurrence: str | None = None
 
 
 def looks_like_reminder_request(text: str) -> bool:
@@ -68,15 +96,47 @@ def build_reminder_directive(
     )
 
 
+def _parse_pipe_payload(payload: str) -> ReminderSpec | None:
+    parts = [part.strip() for part in payload.split("|")]
+    if len(parts) < 2:
+        return None
+    when_text = parts[0]
+    text_parts = parts[1:]
+    recurrence: str | None = None
+    if len(text_parts) >= 2:
+        m = REPEAT_FIELD_RE.match(text_parts[-1])
+        if m:
+            recurrence = normalize_recurrence(m.group(1))
+            text_parts = text_parts[:-1]
+    reminder_text = " | ".join(text_parts).strip()
+    if not when_text or not reminder_text:
+        return None
+    return ReminderSpec(when_text, reminder_text, recurrence)
+
+
+def _parse_json_payload(data: dict) -> ReminderSpec | None:
+    when_text = str(data.get("when") or data.get("due_at") or "").strip()
+    reminder_text = str(
+        data.get("text") or data.get("message") or data.get("title") or ""
+    ).strip()
+    if not when_text or not reminder_text:
+        return None
+    raw_repeat = (
+        data.get("repeat") or data.get("recurrence") or data.get("rule") or ""
+    )
+    recurrence = normalize_recurrence(str(raw_repeat)) if raw_repeat else None
+    return ReminderSpec(when_text, reminder_text, recurrence)
+
+
 def extract_reminder_directives(
     reply_text: str,
-) -> tuple[str, list[tuple[str, str]]]:
+) -> tuple[str, list[ReminderSpec]]:
     """Extract ``REMINDER:`` lines from an agent reply.
 
-    Returns ``(cleaned_reply, [(when_text, reminder_text), ...])``. The
-    directive lines are removed from the visible reply.
+    Returns ``(cleaned_reply, [ReminderSpec, ...])``. The directive lines are
+    removed from the visible reply.
     """
-    reminders: list[tuple[str, str]] = []
+    reminders: list[ReminderSpec] = []
     cleaned_lines: list[str] = []
     for line in (reply_text or "").splitlines():
         m = REMINDER_PREFIX_RE.match(line)
@@ -91,28 +151,17 @@ def extract_reminder_directives(
             except ValueError:
                 data = None
             if isinstance(data, dict):
-                when_text = str(
-                    data.get("when") or data.get("due_at") or ""
-                ).strip()
-                reminder_text = str(
-                    data.get("text")
-                    or data.get("message")
-                    or data.get("title")
-                    or ""
-                ).strip()
-                if when_text and reminder_text:
-                    reminders.append((when_text, reminder_text))
+                spec = _parse_json_payload(data)
+                if spec is not None:
+                    reminders.append(spec)
                     continue
             if is_english:
                 continue
             cleaned_lines.append(line)
             continue
-        if "|" in payload:
-            when_text, _, reminder_text = payload.partition("|")
-            when_text = when_text.strip()
-            reminder_text = reminder_text.strip()
-            if when_text and reminder_text:
-                reminders.append((when_text, reminder_text))
+        spec = _parse_pipe_payload(payload)
+        if spec is not None:
+            reminders.append(spec)
             continue
         if is_english:
             # Malformed REMINDER line: drop it instead of leaking it to the user.

@@ -22,10 +22,12 @@ class ReminderStatus(str, enum.Enum):
 
 
 class Reminder(Base):
-    """A one-off reminder created by a user and delivered at ``due_at``.
+    """A reminder created by a user and delivered at ``due_at``.
 
     ``due_at`` is always stored in UTC. The user's timezone is applied only
-    when parsing input and formatting output.
+    when parsing input, formatting output, and advancing a repeating
+    reminder. ``recurrence`` is ``NULL`` for one-off reminders; see
+    :mod:`app.utils.recurrence` for the canonical rule values.
     """
 
     __tablename__ = "reminders"
@@ -40,6 +42,13 @@ class Reminder(Base):
     )
     status: Mapped[str] = mapped_column(
         String(16), nullable=False, default=ReminderStatus.PENDING.value
+    )
+    recurrence: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Original first occurrence of a repeating reminder. Monthly/yearly rules
+    # anchor on it so the day of month/year does not drift after clamping
+    # (Jan 31 -> Feb 28 -> Mar 31, not Mar 28).
+    anchor_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow

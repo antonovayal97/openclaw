@@ -265,6 +265,7 @@ async function loadReminders() {
         <td>${esc(r.telegram_id == null ? "—" : r.telegram_id)}</td>
         <td>${esc(r.text)}</td>
         <td>${esc(fmtDate(r.due_at))}</td>
+        <td>${esc(r.recurrence || "—")}</td>
         <td>${esc(r.status)}</td>
         <td>${esc(fmtDate(r.sent_at))}</td>
       </tr>`
