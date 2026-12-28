@@ -201,6 +201,7 @@ async def test_task_service_create_list_complete_cycle_delete(db, user):
     assert done.status == TaskStatus.DONE.value
     assert done.completed_at is not None
     assert await svc.complete(db, user, str(urgent.id)) is None
+    assert [t.id for t in await svc.list_completed(db, user)] == [urgent.id]
 
     cycled = await svc.cycle_priority(db, user, str(low.id))
     assert cycled.priority == "medium"

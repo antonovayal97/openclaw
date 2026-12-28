@@ -264,6 +264,14 @@ async def test_miniapp_tasks_crud(client):
         ).scalar_one()
     assert row.status == "done"
 
+    resp = await client.get("/api/miniapp/tasks?view=done", headers=headers)
+    assert resp.status_code == 200, resp.text
+    done_tasks = _extract_list(resp.json(), "tasks")
+    assert any(
+        isinstance(t, dict) and str(t.get("id")) == task_id
+        for t in done_tasks
+    )
+
     resp = await client.get("/api/miniapp/tasks?view=goals", headers=headers)
     assert resp.status_code == 200, resp.text
     goals = _extract_list(resp.json(), "goals")

@@ -137,6 +137,7 @@ def _serialize_task(task) -> dict:
         "priority": task.priority,
         "status": task.status,
         "due_at": _iso(task.due_at),
+        "completed_at": _iso(task.completed_at),
         "created_at": _iso(task.created_at),
     }
 
@@ -336,7 +337,7 @@ async def list_tasks(
     db: AsyncSession = Depends(get_db),
 ):
     services = get_services(request)
-    view = view if view in {"all", "today", "week", "goals"} else "all"
+    view = view if view in {"all", "today", "week", "goals", "done"} else "all"
     now = datetime.now(timezone.utc)
     goals: list[dict] = []
     if view == "today":
@@ -346,6 +347,8 @@ async def list_tasks(
     elif view == "goals":
         tasks = []
         goals = await services.tasks.goal_summary(db, user)
+    elif view == "done":
+        tasks = await services.tasks.list_completed(db, user)
     else:
         tasks = await services.tasks.list_active(db, user)
     return {

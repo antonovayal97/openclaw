@@ -119,6 +119,26 @@ class TaskService:
         ).scalars().all()
         return list(rows)
 
+    async def list_completed(
+        self, db: AsyncSession, user: User, limit: int = 100
+    ) -> list[Task]:
+        rows = (
+            await db.execute(
+                select(Task)
+                .where(
+                    Task.user_id == user.id,
+                    Task.status == TaskStatus.DONE.value,
+                )
+                .order_by(
+                    Task.completed_at.is_(None),
+                    Task.completed_at.desc(),
+                    Task.created_at.desc(),
+                )
+                .limit(limit)
+            )
+        ).scalars().all()
+        return list(rows)
+
     async def list_today(
         self,
         db: AsyncSession,

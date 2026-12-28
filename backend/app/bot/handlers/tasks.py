@@ -40,7 +40,7 @@ from app.utils.timeparse import (
 router = Router()
 
 MAX_DISPLAYED_TASKS = 20
-VALID_VIEWS = {"all", "today", "week", "goals"}
+VALID_VIEWS = {"all", "today", "week", "goals", "done"}
 
 TASK_USAGE = (
     "📋 <b>Задачи</b>\n\n"
@@ -85,17 +85,33 @@ def _task_buttons(task, view: str) -> list[InlineKeyboardButton]:
     ]
 
 
-def _nav_row() -> list[InlineKeyboardButton]:
+def _completed_task_buttons(task, view: str) -> list[InlineKeyboardButton]:
+    tid = str(task.id)
     return [
-        InlineKeyboardButton(text="📋 Все", callback_data="tasks:view:all"),
-        InlineKeyboardButton(text="📅 Сегодня", callback_data="tasks:view:today"),
-        InlineKeyboardButton(text="🗓 Неделя", callback_data="tasks:view:week"),
-        InlineKeyboardButton(text="🎯 Цели", callback_data="tasks:view:goals"),
+        InlineKeyboardButton(
+            text="🗑 Удалить", callback_data=f"task:del:{view}:{tid}"
+        ),
+    ]
+
+
+def _nav_rows() -> list[list[InlineKeyboardButton]]:
+    return [
+        [
+            InlineKeyboardButton(text="📋 Все", callback_data="tasks:view:all"),
+            InlineKeyboardButton(text="📅 Сегодня", callback_data="tasks:view:today"),
+            InlineKeyboardButton(text="🗓 Неделя", callback_data="tasks:view:week"),
+        ],
+        [
+            InlineKeyboardButton(text="🎯 Цели", callback_data="tasks:view:goals"),
+            InlineKeyboardButton(
+                text="✅ Выполненные", callback_data="tasks:view:done"
+            ),
+        ],
     ]
 
 
 def _nav_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[_nav_row()])
+    return InlineKeyboardMarkup(inline_keyboard=_nav_rows())
 
 
 def _group_by_goal(tasks: list) -> list[tuple[str | None, list]]:
@@ -134,7 +150,7 @@ def _render_all(
     if remaining > 0:
         lines.append(f"\n…и ещё {remaining}")
     lines.append("\nСоздать: <code>/task &lt;текст&gt;</code>")
-    buttons.append(_nav_row())
+    buttons.extend(_nav_rows())
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
@@ -155,7 +171,31 @@ def _render_today(
     remaining = len(tasks) - len(shown)
     if remaining > 0:
         lines.append(f"\n…и ещё {remaining}")
-    buttons.append(_nav_row())
+    buttons.extend(_nav_rows())
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def _render_completed(
+    tasks: list, tz_name: str, view: str = "done"
+) -> tuple[str, InlineKeyboardMarkup]:
+    if not tasks:
+        return (
+            "✅ <b>Выполненные задачи</b>\n\nВыполненных задач пока нет.",
+            _nav_keyboard(),
+        )
+    lines = ["✅ <b>Выполненные задачи</b>\n"]
+    buttons: list[list[InlineKeyboardButton]] = []
+    shown = tasks[:MAX_DISPLAYED_TASKS]
+    for task in shown:
+        line = _task_line(task, tz_name)
+        if task.completed_at is not None:
+            line += f" (завершено {format_local(task.completed_at, tz_name)})"
+        lines.append(line)
+        buttons.append(_completed_task_buttons(task, view))
+    remaining = len(tasks) - len(shown)
+    if remaining > 0:
+        lines.append(f"\n…и ещё {remaining}")
+    buttons.extend(_nav_rows())
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
@@ -203,7 +243,7 @@ def _render_week(
     remaining = len(tasks) - shown_count
     if remaining > 0:
         lines.append(f"\n…и ещё {remaining}")
-    buttons.append(_nav_row())
+    buttons.extend(_nav_rows())
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
@@ -242,6 +282,9 @@ async def _render_view(
     if view == "goals":
         summary = await services.tasks.goal_summary(db, user)
         return _render_goals(summary)
+    if view == "done":
+        tasks = await services.tasks.list_completed(db, user)
+        return _render_completed(tasks, user.timezone, view)
     tasks = await services.tasks.list_active(db, user)
     return _render_all(tasks, user.timezone, "all")
 

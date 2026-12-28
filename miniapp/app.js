@@ -884,6 +884,8 @@ function renderTaskSummary() {
     if (count) text = "Задач на сегодня: " + count;
   } else if (state.taskView === "week") {
     if (count) text = "Задач на неделю: " + count;
+  } else if (state.taskView === "done") {
+    if (count) text = "Выполненных задач: " + count;
   } else if (count) {
     text = "Активных задач: " + count;
   }
@@ -923,12 +925,11 @@ function renderTasks() {
     if (!(state.taskView === "goals" && state.goals.length)) {
       const empty = document.createElement("div");
       empty.className = "empty-state";
-      const emptyText = state.taskView === "goals"
+      empty.textContent = state.taskView === "goals"
         ? "Целей пока нет. Создайте задачу с целью через чат."
-        : "Задач нет. Создайте первую задачу через чат.";
-      empty.innerHTML =
-        '<div class="empty-text">' + esc(emptyText) + "</div>" +
-        '<button class="btn primary empty-action" type="button" data-action="add-chat">💬 Создать в чате</button>';
+        : state.taskView === "done"
+          ? "Выполненных задач пока нет."
+          : "Задач нет. Создайте первую задачу через чат.";
       listEl.appendChild(empty);
     }
     return;
@@ -959,17 +960,22 @@ function renderTaskCard(task) {
       "</span>"
     );
   }
-  if (done) meta.push('<span class="task-meta-item">✅ Готово</span>');
+  if (done) {
+    const completedLabel = task.completed_at
+      ? "✅ Завершено · " + esc(fmtDate(task.completed_at))
+      : "✅ Готово";
+    meta.push('<span class="task-meta-item">' + completedLabel + "</span>");
+  }
 
   const actions = [];
   if (!done) {
     actions.push(
       '<button class="task-action complete" type="button" data-action="complete" data-id="' + esc(task.id) + '" aria-label="Отметить задачу выполненной">✅ <span>Выполнить</span></button>'
     );
+    actions.push(
+      '<button class="task-action" type="button" data-action="priority" data-id="' + esc(task.id) + '" aria-label="Сменить приоритет: сейчас ' + esc(pm.label) + ', следующий ' + esc(nextPm.label) + '" title="Следующий приоритет: ' + esc(nextPm.label) + '">🔥 <span>Приоритет</span></button>'
+    );
   }
-  actions.push(
-    '<button class="task-action" type="button" data-action="priority" data-id="' + esc(task.id) + '" aria-label="Сменить приоритет: сейчас ' + esc(pm.label) + ', следующий ' + esc(nextPm.label) + '" title="Следующий приоритет: ' + esc(nextPm.label) + '">🔥 <span>Приоритет</span></button>'
-  );
   actions.push(
     '<button class="task-action danger" type="button" data-action="delete" data-id="' + esc(task.id) + '" aria-label="Удалить задачу">🗑 <span>Удалить</span></button>'
   );
@@ -988,11 +994,6 @@ async function onTasksListClick(event) {
   const btn = event.target.closest("button[data-action]");
   if (!btn) return;
   const action = btn.getAttribute("data-action");
-  if (action === "add-chat") {
-    haptic("light");
-    openChatForAdd();
-    return;
-  }
   const id = btn.getAttribute("data-id");
   if (!id || !action) return;
 
