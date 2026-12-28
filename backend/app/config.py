@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     # the agent puts in its replies can be resolved and delivered to users.
     # Per-user data lives under ``<workspace>/users/<uuid>/``.
     openclaw_workspace_dir: str = "/home/clawsaas/.openclaw/workspace"
+    # Persistent storage for chat attachments (images, files, videos) shown in
+    # the Mini App history. Empty means ``<openclaw_workspace_dir>/chat-media``,
+    # which is already mounted into the backend/bot containers and included in
+    # backups. Files are served through signed URLs, not stored in the DB.
+    chat_media_dir: str = ""
     # OpenClaw state directory (contains openclaw.json, agents/, workspace/).
     # Mounted read-write into the backend container so it can provision one
     # isolated OpenClaw agent per user (see services/agent_provisioner.py).
@@ -148,6 +153,12 @@ class Settings(BaseSettings):
         if self.openclaw_config_path:
             return self.openclaw_config_path
         return f"{self.openclaw_state_dir.rstrip('/')}/openclaw.json"
+
+    @property
+    def chat_media_path(self) -> str:
+        if self.chat_media_dir:
+            return self.chat_media_dir
+        return f"{self.openclaw_workspace_dir.rstrip('/')}/chat-media"
 
 
 @lru_cache

@@ -821,8 +821,12 @@ async def _process(
             created_tasks, task_errors = await _create_tasks_from_ai(
                 db, services, user, reminder_source, task_specs
             )
-            await services.memory.save_message(db, user.id, "user", memory_text)
-            await services.memory.save_message(db, user.id, "assistant", reply_text)
+            await services.memory.save_message(
+                db, user.id, "user", memory_text, images=images
+            )
+            await services.memory.save_message(
+                db, user.id, "assistant", reply_text, images=result.images
+            )
             display_text = _strip_file_references(reply_text)
             display_text = _strip_gateway_media(display_text)
             display_text = _redact_internal_names(display_text)

@@ -219,6 +219,7 @@ graph TD
 | `backend/app/services/usage_service.py` | Счётчики, лимиты, rate limiting, стоимость |
 | `backend/app/services/subscription_service.py` | Подписки, продление, отмена, блокировка |
 | `backend/app/services/memory_service.py` | История диалогов, настройки, язык, инструкции |
+| `backend/app/services/media_service.py` | Хранение вложений истории чата (картинки/файлы/видео) и подписанные ссылки |
 | `backend/app/services/payment_provider.py` | Абстракция PaymentProvider + заглушка |
 | `backend/app/services/reminder_service.py` | CRUD напоминаний, выборка due, перенос повторяющихся, очистка |
 | `backend/app/services/task_service.py` | CRUD задач, планы на день/неделю, цели, просроченные |
@@ -234,7 +235,7 @@ graph TD
 | `backend/app/middleware/` | Rate limit, security headers, логирование |
 | `backend/app/security/` | Хеш паролей (argon2), JWT/сессии, CSRF, подпись webhook |
 | `backend/app/utils/` | Хелперы (пагинация, время, разбиение сообщений, `timeparse.py`, `reminder_text.py`, `task_text.py`) |
-| `backend/migrations/` | Alembic: env.py, versions/ (0001..0008) |
+| `backend/migrations/` | Alembic: env.py, versions/ (0001..0009) |
 
 ### admin/
 | Файл | Назначение |

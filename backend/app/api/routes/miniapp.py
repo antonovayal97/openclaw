@@ -8,6 +8,7 @@ import logging
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -209,11 +210,42 @@ async def get_history(
                 "id": str(m.id),
                 "role": m.role,
                 "content": m.content,
+                "images": m.images or [],
+                "files": m.files or [],
+                "video": m.video,
                 "created_at": _iso(m.created_at),
             }
             for m in messages
         ]
     }
+
+
+@router.get("/media/{user_id}/{filename}")
+async def get_media(
+    user_id: str,
+    filename: str,
+    request: Request,
+    sig: str = "",
+):
+    """Serve a stored chat attachment through its signed URL.
+
+    ``<img>``/``<video>`` tags cannot send the Telegram init-data header, so
+    access is granted by the HMAC signature in the URL instead.
+    """
+    services = get_services(request)
+    path = services.media.resolve(user_id, filename, sig)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Файл не найден")
+    mime = services.media.guess_mime(filename)
+    headers = {
+        "Cache-Control": "private, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
+    }
+    if services.media.is_inline(mime):
+        headers["Content-Disposition"] = "inline"
+    else:
+        headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return FileResponse(path, media_type=mime, headers=headers)
 
 
 @router.post("/chat")

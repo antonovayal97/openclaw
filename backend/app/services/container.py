@@ -9,6 +9,7 @@ from app.config import Settings
 from app.services.assistant_service import AssistantService
 from app.services.digest_service import DigestService
 from app.services.document_service import DocumentService
+from app.services.media_service import MediaService
 from app.services.memory_service import MemoryService
 from app.services.ocr_service import OcrService
 from app.services.openclaw_service import OpenClawService
@@ -32,6 +33,7 @@ class CoreServices:
     video: VideoService
     documents: DocumentService
     usage: UsageService
+    media: MediaService
     memory: MemoryService
     subscriptions: SubscriptionService
     reminders: ReminderService
@@ -54,6 +56,7 @@ def build_core_services(
 ) -> CoreServices:
     provider = get_payment_provider(settings)
     ocr = OcrService(settings)
+    media = MediaService(settings)
     services = CoreServices(
         settings=settings,
         openclaw=openclaw or OpenClawService(settings),
@@ -62,7 +65,8 @@ def build_core_services(
         video=VideoService(settings),
         documents=DocumentService(settings, ocr),
         usage=UsageService(settings, redis=redis),
-        memory=MemoryService(),
+        media=media,
+        memory=MemoryService(media),
         subscriptions=SubscriptionService(settings, provider),
         reminders=ReminderService(),
         digests=DigestService(settings),

@@ -271,6 +271,9 @@ function renderHistory() {
     appendMsg({
       role: m.role === "user" ? "user" : "assistant",
       text: m.content || "",
+      images: m.images || [],
+      files: m.files || [],
+      video: m.video || null,
       scroll: false,
     });
   }
@@ -319,7 +322,10 @@ function appendMsg(opts) {
 
   for (const f of files) {
     if (!f || f.is_image) continue;
-    if (!isSafeDataUrl(f.data_url, ["data:application/", "data:text/", "data:image/"])) continue;
+    if (
+      !isSafeDataUrl(f.data_url, ["data:application/", "data:text/", "data:image/"]) &&
+      !isSafeUrl(f.data_url)
+    ) continue;
     const a = document.createElement("a");
     a.className = "msg-file";
     a.href = f.data_url;
@@ -328,7 +334,7 @@ function appendMsg(opts) {
     bubble.appendChild(a);
   }
 
-  if (video && isSafeDataUrl(video, ["data:video/"])) {
+  if (video && (isSafeDataUrl(video, ["data:video/"]) || isSafeUrl(video))) {
     const v = document.createElement("video");
     v.className = "msg-video";
     v.controls = true;

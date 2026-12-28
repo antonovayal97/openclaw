@@ -12,6 +12,7 @@ from app.config import Settings, get_settings
 from app.database import async_session_factory
 from app.services.digest_service import DigestService
 from app.services.document_service import DocumentService
+from app.services.media_service import MediaService
 from app.services.memory_service import MemoryService
 from app.services.ocr_service import OcrService
 from app.services.openclaw_service import OpenClawService
@@ -63,6 +64,7 @@ async def build_services(settings: Settings | None = None) -> BotServices:
 
     provider = get_payment_provider(settings)
     ocr = OcrService(settings)
+    media = MediaService(settings)
 
     return BotServices(
         settings=settings,
@@ -74,7 +76,7 @@ async def build_services(settings: Settings | None = None) -> BotServices:
         video=VideoService(settings),
         documents=DocumentService(settings, ocr),
         usage=UsageService(settings, redis=redis),
-        memory=MemoryService(),
+        memory=MemoryService(media),
         subscriptions=SubscriptionService(settings, provider),
         reminders=ReminderService(),
         digests=DigestService(settings),

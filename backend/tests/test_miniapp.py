@@ -1,5 +1,6 @@
 """Telegram Mini App API tests."""
 
+import base64
 import hashlib
 import hmac
 import json
@@ -14,6 +15,7 @@ from app.config import get_settings
 from app.database import async_session_factory
 from app.models import Subscription, SubscriptionStatus, Task, User
 from app.security.telegram_webapp import validate_init_data
+from app.services.media_service import MediaService
 from app.services.memory_service import MemoryService
 from tests.helpers import next_telegram_id
 
@@ -442,6 +444,78 @@ async def test_miniapp_history_clear(client, db):
     resp = await client.get("/api/miniapp/history", headers=headers)
     assert resp.status_code == 200, resp.text
     assert _extract_list(resp.json(), "messages", "history") == []
+
+
+async def test_miniapp_history_restores_media(client, db):
+    tid = next_telegram_id()
+    user = User(telegram_id=tid, username="media_user")
+    db.add(user)
+    await db.commit()
+    await db.refresh(user)
+
+    settings = get_settings()
+    media = MediaService(settings)
+    memory = MemoryService(media)
+
+    image_bytes = b"\x89PNG\r\n\x1a\nfake-image"
+    image_data_url = "data:image/png;base64," + base64.b64encode(image_bytes).decode()
+    video_bytes = b"\x00\x00\x00\x18ftypmp42fake-video"
+    video_data_url = "data:video/mp4;base64," + base64.b64encode(video_bytes).decode()
+    file_bytes = b"hello"
+    file_data_url = "data:text/plain;base64," + base64.b64encode(file_bytes).decode()
+
+    await memory.save_message(db, user.id, "user", "вот фото", images=[image_data_url])
+    await memory.save_message(
+        db,
+        user.id,
+        "assistant",
+        "готово",
+        images=[image_data_url],
+        files=[
+            {
+                "name": "note.txt",
+                "mime": "text/plain",
+                "data_url": file_data_url,
+                "is_image": False,
+            }
+        ],
+        video=video_data_url,
+    )
+
+    headers = auth_headers(tid, "media_user")
+    resp = await client.get("/api/miniapp/history?limit=50", headers=headers)
+    assert resp.status_code == 200, resp.text
+    history = _extract_list(resp.json(), "messages", "history")
+    user_msg = next(m for m in history if m["role"] == "user")
+    assistant_msg = next(m for m in history if m["role"] == "assistant")
+
+    assert user_msg["images"][0].startswith("/api/miniapp/media/")
+    assert assistant_msg["images"][0].startswith("/api/miniapp/media/")
+    assert assistant_msg["files"][0]["data_url"].startswith("/api/miniapp/media/")
+    assert assistant_msg["video"].startswith("/api/miniapp/media/")
+
+    img_resp = await client.get(user_msg["images"][0])
+    assert img_resp.status_code == 200
+    assert img_resp.content == image_bytes
+    assert img_resp.headers["content-type"].startswith("image/png")
+
+    video_resp = await client.get(assistant_msg["video"])
+    assert video_resp.status_code == 200
+    assert video_resp.content == video_bytes
+    assert video_resp.headers["content-type"].startswith("video/mp4")
+
+    file_resp = await client.get(assistant_msg["files"][0]["data_url"])
+    assert file_resp.status_code == 200
+    assert file_resp.content == file_bytes
+    assert "attachment" in file_resp.headers["content-disposition"]
+
+    bad_sig = user_msg["images"][0].replace("sig=", "sig=0")
+    bad_resp = await client.get(bad_sig)
+    assert bad_resp.status_code == 404
+
+    resp = await client.post("/api/miniapp/history/clear", headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert not (media.root / str(user.id)).exists()
 
 
 async def test_miniapp_subscription_checkout(client, plan):

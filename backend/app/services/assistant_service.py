@@ -200,8 +200,6 @@ class AssistantService:
         created_tasks, task_errors = await _create_tasks_from_ai(
             db, services, user, reminder_source, task_specs
         )
-        await services.memory.save_message(db, user.id, "user", memory_text)
-        await services.memory.save_message(db, user.id, "assistant", reply_text)
 
         display_text = _redact_internal_names(
             _strip_gateway_media(_strip_file_references(reply_text))
@@ -323,6 +321,29 @@ class AssistantService:
         ):
             display_text = "(пустой ответ)"
 
+        # Persist the dialog with its attachments so a Mini App refresh can
+        # restore images/files instead of dropping them from the history.
+        await services.memory.save_message(
+            db, user.id, "user", memory_text, images=images
+        )
+        await services.memory.save_message(
+            db,
+            user.id,
+            "assistant",
+            display_text,
+            images=images_out,
+            files=[
+                {
+                    "name": f.name,
+                    "mime": f.mime,
+                    "data_url": f.data_url,
+                    "is_image": f.is_image,
+                }
+                for f in files_out
+                if not f.is_image
+            ],
+        )
+
         reminders_payload = [
             {
                 "id": str(reminder.id),
@@ -413,10 +434,11 @@ class AssistantService:
                 "error_code": "busy",
             }
 
+        caption_prompt = prompt.strip()
         try:
             if not services.video.enabled:
                 return {"ok": False, "error": "Генерация видео не настроена."}
-            if not prompt.strip():
+            if not caption_prompt:
                 if image_data_url:
                     prompt = "Плавное движение камеры, естественное освещение"
                 else:
@@ -445,13 +467,18 @@ class AssistantService:
                     "или измените описание."
                 ),
             }
+        video_data_url = (
+            "data:"
+            + result.mime_type
+            + ";base64,"
+            + base64.b64encode(result.data).decode()
+        )
+        caption = f"🎬 {caption_prompt}" if caption_prompt else "🎬 Видео"
+        await services.memory.save_message(
+            db, user.id, "assistant", caption, video=video_data_url
+        )
         return {
             "ok": True,
-            "video": (
-                "data:"
-                + result.mime_type
-                + ";base64,"
-                + base64.b64encode(result.data).decode()
-            ),
+            "video": video_data_url,
             "mime": result.mime_type,
         }

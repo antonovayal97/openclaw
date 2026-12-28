@@ -18,13 +18,39 @@ from app.models.subscription import Subscription, SubscriptionStatus
 from app.models.task import Task
 from app.models.usage import UsageDaily, UsageRecord
 from app.models.user import User
+from app.services.media_service import MediaService
 
 
 class MemoryService:
+    def __init__(self, media: MediaService | None = None) -> None:
+        self._media = media
+
     async def save_message(
-        self, db: AsyncSession, user_id, role: str, content: str
+        self,
+        db: AsyncSession,
+        user_id,
+        role: str,
+        content: str,
+        *,
+        images: list | None = None,
+        files: list | None = None,
+        video: str | None = None,
     ) -> Message:
-        message = Message(user_id=user_id, role=role, content=content[:60000])
+        stored_images = list(images) if images else None
+        stored_files = list(files) if files else None
+        stored_video = video
+        if self._media is not None:
+            stored_images = await self._media.save_images(user_id, images)
+            stored_files = await self._media.save_files(user_id, files)
+            stored_video = await self._media.save_video(user_id, video)
+        message = Message(
+            user_id=user_id,
+            role=role,
+            content=content[:60000],
+            images=stored_images,
+            files=stored_files,
+            video=stored_video,
+        )
         db.add(message)
         await db.commit()
         return message
@@ -45,6 +71,8 @@ class MemoryService:
     async def clear_history(self, db: AsyncSession, user_id) -> int:
         result = await db.execute(delete(Message).where(Message.user_id == user_id))
         await db.commit()
+        if self._media is not None:
+            await self._media.delete_user_media(user_id)
         return result.rowcount or 0
 
     async def set_language(self, db: AsyncSession, user: User, code: str) -> None:
@@ -101,6 +129,8 @@ class MemoryService:
         user.last_digest_at = None
 
         await db.commit()
+        if self._media is not None:
+            await self._media.delete_user_media(user.id)
         return {
             "messages_deleted": messages_deleted,
             "usage_records_deleted": usage_deleted,

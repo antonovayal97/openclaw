@@ -162,7 +162,8 @@ sudo ./manage.sh uninstall           # удаление (требует UNINSTAL
 | `OPENCLAW_MODEL` | Agent target для single-tenant режима (`openclaw/default`); при `OPENCLAW_PER_USER_AGENTS=true` не используется |
 | `OPENCLAW_PER_USER_AGENTS` | `true` — отдельный агент и workspace на пользователя; при сбое провижининга запрос отклоняется (fail-closed) |
 | `CLAWSAAS_UID` / `CLAWSAAS_GID` | UID/GID хостового пользователя `clawsaas` для контейнеров backend/bot (владелец `OPENCLAW_STATE_DIR`); заполняется установщиком |
-| `SECRET_KEY` | Подпись сессий админ-панели |
+| `SECRET_KEY` | Подпись сессий админ-панели и ссылок на медиа в истории чата |
+| `CHAT_MEDIA_DIR` | Каталог вложений истории чата (по умолчанию `<OPENCLAW_WORKSPACE_DIR>/chat-media`; входит в бэкап workspace) |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | Начальный админ (создаётся при первом старте) |
 | `PAYMENT_PROVIDER` | `stub` — заглушка; см. раздел [Платежи](#платежи) |
 | `STT_API_KEY` | Ключ STT-провайдера (OpenRouter/OpenAI/Groq); пусто — голосовые отключены |
@@ -508,7 +509,7 @@ clawsaas/
 │   │   ├── middleware/         # ServicesMiddleware
 │   │   ├── security/           # password (argon2), tokens, csrf
 │   │   └── utils/              # text, timeparse, recurrence, reminder_text, task_text
-│   ├── migrations/             # alembic: 0001..0008
+│   ├── migrations/             # alembic: 0001..0009
 │   └── tests/                  # pytest: тесты backend (включая test_tasks.py)
 ├── admin/                      # SPA админ-панели
 ├── nginx/                      # nginx.conf + conf.d шаблон сайта
