@@ -167,7 +167,7 @@ h2 {
   justify-content: flex-end;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 8px calc(12px + var(--safe-right)) 0 calc(12px + var(--safe-left));
+  padding: 12px calc(16px + var(--safe-right)) 4px calc(16px + var(--safe-left));
 }
 .toolbar-btn {
   display: inline-flex;
@@ -175,7 +175,7 @@ h2 {
   justify-content: center;
   gap: 6px;
   min-height: 36px;
-  padding: 8px 12px;
+  padding: 9px 14px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--secondary-bg);
@@ -207,7 +207,7 @@ h2 {
 
 .pull-indicator {
   position: absolute;
-  top: 0;
+  bottom: 0;
   left: 0;
   right: 0;
   height: 44px;
@@ -825,6 +825,11 @@ h2 {
 .modal-card .field textarea { min-height: 88px; }
 #video-status:empty,
 #image-status:empty { display: none; }
+.gen-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
 
 /* Toast */
 
@@ -895,6 +900,10 @@ h2 {
   }
   .card { padding: 14px; }
   .messages {
+    padding-left: calc(12px + var(--safe-left));
+    padding-right: calc(12px + var(--safe-right));
+  }
+  .chat-toolbar {
     padding-left: calc(12px + var(--safe-left));
     padding-right: calc(12px + var(--safe-right));
   }

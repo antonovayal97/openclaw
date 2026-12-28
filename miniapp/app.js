@@ -15,6 +15,7 @@ const state = {
   sending: false,
   generatingImage: false,
   generatingVideo: false,
+  genMode: "image",
   settingsDirty: false,
   activeTab: "chat",
   blocked: false,
@@ -240,10 +241,11 @@ function renderUser() {
 }
 
 function renderChatTools() {
-  const videoBtn = $("video-open");
-  if (!videoBtn) return;
+  const videoTab = $("gen-tab-video");
+  if (!videoTab) return;
   const enabled = !!(state.me && state.me.features && state.me.features.video);
-  videoBtn.classList.toggle("hidden", !enabled);
+  videoTab.classList.toggle("hidden", !enabled);
+  if (!enabled && state.genMode === "video") setGenMode("image");
 }
 
 async function loadHistory() {
@@ -367,17 +369,24 @@ function initPullToRefresh() {
   let distance = 0;
   let refreshing = false;
 
+  function isAtBottom() {
+    return (
+      messages.scrollTop + messages.clientHeight >=
+      messages.scrollHeight - 2
+    );
+  }
+
   function setDistance(value, animate) {
     distance = value;
     messages.classList.toggle("dragging", !animate);
-    messages.style.transform = value > 0 ? "translateY(" + value + "px)" : "";
+    messages.style.transform = value > 0 ? "translateY(-" + value + "px)" : "";
     indicator.classList.toggle("visible", value > 0 || refreshing);
   }
 
   function reset() {
     pulling = false;
     indicator.classList.remove("ready", "refreshing");
-    if (label) label.textContent = "Потяните для обновления";
+    if (label) label.textContent = "Потяните вверх для обновления";
     setDistance(0, true);
   }
 
@@ -407,7 +416,7 @@ function initPullToRefresh() {
     (event) => {
       if (refreshing || state.sending || state.generatingImage) return;
       if (event.touches.length !== 1) return;
-      if (messages.scrollTop > 0) return;
+      if (!isAtBottom()) return;
       startY = event.touches[0].clientY;
       startX = event.touches[0].clientX;
       pulling = true;
@@ -424,24 +433,24 @@ function initPullToRefresh() {
       const touch = event.touches[0];
       const dy = touch.clientY - startY;
       const dx = touch.clientX - startX;
-      if (dy <= 0 || Math.abs(dx) > Math.abs(dy)) {
+      if (dy >= 0 || Math.abs(dx) > Math.abs(dy)) {
         if (distance > 0) reset();
         else pulling = false;
         return;
       }
-      if (messages.scrollTop > 0) {
+      if (!isAtBottom()) {
         reset();
         return;
       }
       event.preventDefault();
-      const resisted = Math.min(MAX_PULL, dy * 0.5);
+      const resisted = Math.min(MAX_PULL, -dy * 0.5);
       setDistance(resisted, false);
       const ready = resisted >= THRESHOLD;
       indicator.classList.toggle("ready", ready);
       if (label) {
         label.textContent = ready
           ? "Отпустите для обновления"
-          : "Потяните для обновления";
+          : "Потяните вверх для обновления";
       }
     },
     { passive: false }
@@ -658,12 +667,39 @@ async function sendChat() {
   }
 }
 
-function openVideoModal() {
-  if (!state.me || !state.me.features || !state.me.features.video) return;
-  $("video-prompt").value = "";
-  $("video-image").value = "";
-  $("video-status").textContent = "";
-  $("video-modal").classList.remove("hidden");
+function setGenMode(mode) {
+  const videoEnabled = !!(state.me && state.me.features && state.me.features.video);
+  if (mode === "video" && !videoEnabled) mode = "image";
+  state.genMode = mode;
+  const imageTab = $("gen-tab-image");
+  const videoTab = $("gen-tab-video");
+  const imagePanel = $("gen-panel-image");
+  const videoPanel = $("gen-panel-video");
+  if (imageTab) {
+    imageTab.classList.toggle("active", mode === "image");
+    imageTab.setAttribute("aria-selected", mode === "image" ? "true" : "false");
+  }
+  if (videoTab) {
+    videoTab.classList.toggle("active", mode === "video");
+    videoTab.setAttribute("aria-selected", mode === "video" ? "true" : "false");
+  }
+  if (imagePanel) imagePanel.classList.toggle("hidden", mode !== "image");
+  if (videoPanel) videoPanel.classList.toggle("hidden", mode !== "video");
+}
+
+function openGenModal(mode) {
+  setGenMode(mode || "image");
+  const imagePrompt = $("image-prompt");
+  const imageStatus = $("image-status");
+  if (imagePrompt) imagePrompt.value = "";
+  if (imageStatus) imageStatus.textContent = "";
+  const videoPrompt = $("video-prompt");
+  const videoImage = $("video-image");
+  const videoStatus = $("video-status");
+  if (videoPrompt) videoPrompt.value = "";
+  if (videoImage) videoImage.value = "";
+  if (videoStatus) videoStatus.textContent = "";
+  $("gen-modal").classList.remove("hidden");
   const tg = state.tg;
   if (tg && tg.BackButton && typeof tg.BackButton.show === "function") {
     try {
@@ -675,8 +711,8 @@ function openVideoModal() {
   haptic("light");
 }
 
-function hideVideoModal() {
-  const modal = $("video-modal");
+function hideGenModal() {
+  const modal = $("gen-modal");
   if (modal) modal.classList.add("hidden");
   const tg = state.tg;
   if (tg && tg.BackButton && typeof tg.BackButton.hide === "function") {
@@ -688,44 +724,9 @@ function hideVideoModal() {
   }
 }
 
-function closeVideoModal() {
-  if (state.generatingVideo) return;
-  hideVideoModal();
-}
-
-function openImageModal() {
-  const prompt = $("image-prompt");
-  const status = $("image-status");
-  if (prompt) prompt.value = "";
-  if (status) status.textContent = "";
-  $("image-modal").classList.remove("hidden");
-  const tg = state.tg;
-  if (tg && tg.BackButton && typeof tg.BackButton.show === "function") {
-    try {
-      tg.BackButton.show();
-    } catch (err) {
-      /* ignore */
-    }
-  }
-  haptic("light");
-}
-
-function hideImageModal() {
-  const modal = $("image-modal");
-  if (modal) modal.classList.add("hidden");
-  const tg = state.tg;
-  if (tg && tg.BackButton && typeof tg.BackButton.hide === "function") {
-    try {
-      tg.BackButton.hide();
-    } catch (err) {
-      /* ignore */
-    }
-  }
-}
-
-function closeImageModal() {
-  if (state.generatingImage) return;
-  hideImageModal();
+function closeGenModal() {
+  if (state.generatingImage || state.generatingVideo) return;
+  hideGenModal();
 }
 
 async function generateImage() {
@@ -756,7 +757,7 @@ async function generateImage() {
     hideTyping();
     await handleChatResult(data);
     if (data && data.ok) {
-      hideImageModal();
+      hideGenModal();
       const hasImage =
         (data.images || []).length > 0 ||
         (data.files || []).some((f) => f && f.is_image);
@@ -822,7 +823,7 @@ async function generateVideo() {
         text: prompt ? "🎬 " + prompt : "🎬 Видео",
         video: src,
       });
-      hideVideoModal();
+      hideGenModal();
       haptic("success");
       toast("Видео готово");
     } else {
@@ -1449,40 +1450,28 @@ function bindEvents() {
 
   initPullToRefresh();
 
-  const imageOpen = $("image-open");
-  if (imageOpen) imageOpen.addEventListener("click", openImageModal);
-  const imageClose = $("image-close");
-  if (imageClose) imageClose.addEventListener("click", closeImageModal);
+  const genOpen = $("gen-open");
+  if (genOpen) genOpen.addEventListener("click", () => openGenModal("image"));
+  const genClose = $("gen-close");
+  if (genClose) genClose.addEventListener("click", closeGenModal);
+  const genTabImage = $("gen-tab-image");
+  if (genTabImage) genTabImage.addEventListener("click", () => setGenMode("image"));
+  const genTabVideo = $("gen-tab-video");
+  if (genTabVideo) genTabVideo.addEventListener("click", () => setGenMode("video"));
   const imageGenerate = $("image-generate");
   if (imageGenerate) imageGenerate.addEventListener("click", generateImage);
-  const imageModal = $("image-modal");
-  if (imageModal) {
-    imageModal.addEventListener("click", (event) => {
-      if (event.target === imageModal) closeImageModal();
-    });
-  }
-
-  const videoOpen = $("video-open");
-  if (videoOpen) videoOpen.addEventListener("click", openVideoModal);
-  const videoClose = $("video-close");
-  if (videoClose) videoClose.addEventListener("click", closeVideoModal);
   const videoGenerate = $("video-generate");
   if (videoGenerate) videoGenerate.addEventListener("click", generateVideo);
-  const videoModal = $("video-modal");
-  if (videoModal) {
-    videoModal.addEventListener("click", (event) => {
-      if (event.target === videoModal) closeVideoModal();
+  const genModal = $("gen-modal");
+  if (genModal) {
+    genModal.addEventListener("click", (event) => {
+      if (event.target === genModal) closeGenModal();
     });
   }
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
-    const imageModal = $("image-modal");
-    if (imageModal && !imageModal.classList.contains("hidden")) {
-      closeImageModal();
-      return;
-    }
-    const videoModal = $("video-modal");
-    if (videoModal && !videoModal.classList.contains("hidden")) closeVideoModal();
+    const modal = $("gen-modal");
+    if (modal && !modal.classList.contains("hidden")) closeGenModal();
   });
 
   const taskFilters = $("task-filters");
@@ -1582,13 +1571,8 @@ function init() {
     }
     if (tg.BackButton && typeof tg.BackButton.onClick === "function") {
       tg.BackButton.onClick(() => {
-        const imageModal = $("image-modal");
-        if (imageModal && !imageModal.classList.contains("hidden")) {
-          closeImageModal();
-          return;
-        }
-        const videoModal = $("video-modal");
-        if (videoModal && !videoModal.classList.contains("hidden")) closeVideoModal();
+        const modal = $("gen-modal");
+        if (modal && !modal.classList.contains("hidden")) closeGenModal();
       });
     }
   } catch (err) {

@@ -22,17 +22,14 @@
     <main id="main">
       <section id="tab-chat" class="section section-chat active">
         <div class="chat-toolbar" role="toolbar" aria-label="Действия в чате">
-          <button id="image-open" class="toolbar-btn accent" type="button" aria-label="Сгенерировать картинку" aria-haspopup="dialog" aria-controls="image-modal">
-            <span class="toolbar-icon" aria-hidden="true">🎨</span><span>Картинка</span>
-          </button>
-          <button id="video-open" class="toolbar-btn accent hidden" type="button" aria-label="Сгенерировать видео" aria-haspopup="dialog" aria-controls="video-modal">
-            <span class="toolbar-icon" aria-hidden="true">🎬</span><span>Видео</span>
+          <button id="gen-open" class="toolbar-btn accent" type="button" aria-label="Генерация" aria-haspopup="dialog" aria-controls="gen-modal">
+            <span class="toolbar-icon" aria-hidden="true">✨</span><span>Генерация</span>
           </button>
         </div>
         <div class="chat-body">
           <div id="chat-pull" class="pull-indicator" aria-hidden="true">
             <span class="pull-icon" aria-hidden="true">↻</span>
-            <span class="pull-label">Потяните для обновления</span>
+            <span class="pull-label">Потяните вверх для обновления</span>
           </div>
           <div id="chat-messages" class="messages" role="log" aria-live="polite" aria-label="Сообщения"></div>
         </div>
@@ -142,36 +139,34 @@
     </nav>
   </div>
 
-  <div id="image-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="image-modal-title">
+  <div id="gen-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="gen-modal-title">
     <div class="modal-card">
       <div class="modal-handle" aria-hidden="true"></div>
       <div class="modal-head">
-        <h3 id="image-modal-title">🎨 Генерация картинки</h3>
-        <button id="image-close" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        <h3 id="gen-modal-title">✨ Генерация</h3>
+        <button id="gen-close" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
       </div>
-      <label class="field">Описание картинки
-        <textarea id="image-prompt" rows="3" placeholder="Например: кот-астронавт на Луне"></textarea>
-      </label>
-      <div id="image-status" class="muted small"></div>
-      <button id="image-generate" class="btn primary" type="button">Сгенерировать</button>
-    </div>
-  </div>
-
-  <div id="video-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="video-modal-title">
-    <div class="modal-card">
-      <div class="modal-handle" aria-hidden="true"></div>
-      <div class="modal-head">
-        <h3 id="video-modal-title">🎬 Генерация видео</h3>
-        <button id="video-close" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+      <div class="chips gen-tabs" role="tablist" aria-label="Тип генерации">
+        <button id="gen-tab-image" class="chip active" type="button" role="tab" aria-selected="true" aria-controls="gen-panel-image">🎨 Картинка</button>
+        <button id="gen-tab-video" class="chip" type="button" role="tab" aria-selected="false" aria-controls="gen-panel-video">🎬 Видео</button>
       </div>
-      <label class="field">Описание видео
-        <textarea id="video-prompt" rows="3" placeholder="Опишите, что должно быть на видео"></textarea>
-      </label>
-      <label class="field">Изображение (необязательно)
-        <input id="video-image" type="file" accept="image/*">
-      </label>
-      <div id="video-status" class="muted small"></div>
-      <button id="video-generate" class="btn primary" type="button">Сгенерировать</button>
+      <div id="gen-panel-image" class="gen-panel" role="tabpanel" aria-labelledby="gen-tab-image">
+        <label class="field">Описание картинки
+          <textarea id="image-prompt" rows="3" placeholder="Например: кот-астронавт на Луне"></textarea>
+        </label>
+        <div id="image-status" class="muted small"></div>
+        <button id="image-generate" class="btn primary" type="button">Сгенерировать</button>
+      </div>
+      <div id="gen-panel-video" class="gen-panel hidden" role="tabpanel" aria-labelledby="gen-tab-video">
+        <label class="field">Описание видео
+          <textarea id="video-prompt" rows="3" placeholder="Опишите, что должно быть на видео"></textarea>
+        </label>
+        <label class="field">Изображение (необязательно)
+          <input id="video-image" type="file" accept="image/*">
+        </label>
+        <div id="video-status" class="muted small"></div>
+        <button id="video-generate" class="btn primary" type="button">Сгенерировать</button>
+      </div>
     </div>
   </div>
 
