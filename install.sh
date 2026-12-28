@@ -433,7 +433,8 @@ fi
 
 if [[ -f "$OPENCLAW_CONFIG" ]] && ! grep -q "mediaModels" "$OPENCLAW_CONFIG"; then
   warn "openclaw.json has no agents.defaults.mediaModels.image — the agent will"
-  warn "not see the image_generate tool and cannot create images. Add to it (JSON5):"
+  warn "not see the image_generate tool and cannot create images."
+  warn "Run scripts/fix-image-gen.sh after install, or add to openclaw.json (JSON5):"
   cat <<'JSON'
   "agents": { "defaults": { "mediaModels": { "image": {
     "primary": "openrouter/google/gemini-3.1-flash-image",

@@ -103,57 +103,6 @@ h2, h3, p { margin: 0; }
   overflow: hidden;
 }
 
-/* Top bar */
-
-.topbar {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: calc(10px + var(--safe-top)) calc(16px + var(--safe-right)) 10px calc(16px + var(--safe-left));
-  background: var(--bg);
-  border-bottom: 1px solid var(--border);
-}
-
-.brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  font-weight: 800;
-  font-size: 18px;
-  letter-spacing: -0.02em;
-  white-space: nowrap;
-}
-
-.brand-logo {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 11px;
-  background: var(--accent-soft);
-  border: 1px solid var(--card-border);
-  font-size: 18px;
-  line-height: 1;
-}
-
-.username {
-  color: var(--hint);
-  font-size: 12px;
-  font-weight: 600;
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: var(--surface-2);
-  border: 1px solid var(--card-border);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 50%;
-}
-.username:empty { display: none; }
-
 main {
   flex: 1 1 auto;
   min-height: 0;
@@ -167,7 +116,7 @@ main {
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
-  padding: 16px calc(16px + var(--safe-right)) 24px calc(16px + var(--safe-left));
+  padding: calc(16px + var(--safe-top)) calc(16px + var(--safe-right)) 24px calc(16px + var(--safe-left));
   gap: 14px;
   scrollbar-width: thin;
 }
@@ -210,7 +159,7 @@ h2 {
   justify-content: flex-start;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 10px calc(16px + var(--safe-right)) 6px calc(16px + var(--safe-left));
+  padding: calc(10px + var(--safe-top)) calc(16px + var(--safe-right)) 6px calc(16px + var(--safe-left));
 }
 .toolbar-btn {
   display: inline-flex;
@@ -1151,10 +1100,6 @@ h2 {
 /* Small screens */
 
 @media (max-width: 360px) {
-  .topbar {
-    padding-left: calc(12px + var(--safe-left));
-    padding-right: calc(12px + var(--safe-right));
-  }
   .section {
     padding-left: calc(12px + var(--safe-left));
     padding-right: calc(12px + var(--safe-right));

@@ -4,9 +4,10 @@
 # them" gap (replies like "Готово — … 1376×768" with no photo) and for
 # outdated workspace instructions (missing data-safety rules):
 #   1. seeds the updated agent instructions (openclaw/*) into the
-#      OpenClaw workspace — without them the agent does not know it must
-#      attach generated files and must not run destructive commands
-#   2. adds agents.defaults.mediaModels.image to openclaw.json (backed up)
+#      OpenClaw workspace — without them the agent does not know the
+#      delivery/safety contract
+#   2. merges agents.defaults.mediaModels.image into openclaw.json via the
+#      OpenClaw config CLI (structural JSON5 merge; backed up)
 #   3. restarts the OpenClaw gateway
 #   4. verifies both and reports
 #
@@ -27,6 +28,10 @@ OPENCLAW_CONFIG="$OPENCLAW_HOME/.openclaw/openclaw.json"
 OPENCLAW_WORKSPACE="$OPENCLAW_HOME/.openclaw/workspace"
 REPO_OPENCLAW_DIR="$INSTALL_DIR/openclaw"
 REPO_AGENTS="$REPO_OPENCLAW_DIR/AGENTS.md"
+OPENCLAW_BIN="$OPENCLAW_HOME/.npm-global/bin/openclaw"
+if [[ ! -x "$OPENCLAW_BIN" ]]; then
+  OPENCLAW_BIN="$(sudo -u "$APP_USER" bash -lc 'command -v openclaw' 2>/dev/null || true)"
+fi
 
 log()  { printf '\033[1;32m[fix-image-gen]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[fix-image-gen]\033[0m %s\n' "$*"; }
@@ -83,38 +88,36 @@ if [[ -d "$OPENCLAW_WORKSPACE/users" ]]; then
 fi
 
 # 2. Image generation config -------------------------------------------------
-if grep -q mediaModels "$OPENCLAW_CONFIG"; then
-  log "openclaw.json already has mediaModels — skipping."
+# Merge structurally through the OpenClaw CLI: agents.entries / agent
+# provisioning rewrites openclaw.json (pretty-printed, extra keys), so a
+# literal template replacement never matches a live config. `config patch`
+# merges objects, replaces the fallback list, and hot-reloads the Gateway.
+if [[ -z "$OPENCLAW_BIN" || ! -x "$OPENCLAW_BIN" ]]; then
+  warn "OpenClaw CLI not found — cannot patch openclaw.json automatically."
 else
   cp "$OPENCLAW_CONFIG" "$OPENCLAW_CONFIG.bak.$(date +%s)"
-  if ! python3 - "$OPENCLAW_CONFIG" <<'PYEOF'
-import pathlib
-import sys
-
-path = pathlib.Path(sys.argv[1])
-text = path.read_text(encoding="utf-8")
-old = '"agents": { "defaults": { "model": { "primary": "openrouter/openai/gpt-5.6" } } }'
-new = '''"agents": {
-    "defaults": {
-      "model": { "primary": "openrouter/openai/gpt-5.6" },
-      "mediaModels": {
-        "image": {
-          "primary": "openrouter/google/gemini-3.1-flash-image",
-          "timeoutMs": 180000,
-          "fallbacks": [
+  if sudo -u "$APP_USER" "$OPENCLAW_BIN" config patch --stdin <<'JSON5'
+{
+  agents: {
+    defaults: {
+      mediaModels: {
+        image: {
+          primary: "openrouter/google/gemini-3.1-flash-image",
+          timeoutMs: 180000,
+          fallbacks: [
             "openrouter/google/gemini-3-pro-image",
-            "openrouter/openai/gpt-5.4-image-2"
-          ]
-        }
-      }
-    }
-  }'''
-if old not in text:
-    sys.exit(1)
-path.write_text(text.replace(old, new), encoding="utf-8")
-PYEOF
+            "openrouter/openai/gpt-5.4-image-2",
+          ],
+        },
+      },
+    },
+  },
+}
+JSON5
   then
-    warn "Could not patch openclaw.json automatically (it differs from the template)."
+    log "openclaw.json patched with mediaModels.image (backup kept)."
+  else
+    warn "Could not patch openclaw.json automatically via the OpenClaw CLI."
     warn "Add this block inside \"agents\": { \"defaults\": { ... } } manually:"
     cat <<'JSON'
       "mediaModels": {
@@ -125,31 +128,9 @@ PYEOF
         }
       }
 JSON
-  else
-    log "openclaw.json patched with mediaModels.image (backup kept)."
   fi
 fi
 
-# 2b. Repair the retired preview model id in existing configs ---------------
-# OpenRouter removed google/gemini-3.1-flash-image-preview (404), so a config
-# created by an older release keeps failing image generation. Replace it with
-# the current model id; the fallback list is left intact.
-if grep -q "gemini-3.1-flash-image-preview" "$OPENCLAW_CONFIG"; then
-  cp "$OPENCLAW_CONFIG" "$OPENCLAW_CONFIG.bak.$(date +%s)"
-  python3 - "$OPENCLAW_CONFIG" <<'PYEOF'
-import pathlib
-import sys
-
-path = pathlib.Path(sys.argv[1])
-text = path.read_text(encoding="utf-8")
-text = text.replace(
-    "openrouter/google/gemini-3.1-flash-image-preview",
-    "openrouter/google/gemini-3.1-flash-image",
-)
-path.write_text(text, encoding="utf-8")
-PYEOF
-  log "Replaced retired image model gemini-3.1-flash-image-preview with gemini-3.1-flash-image (backup kept)."
-fi
 
 # 3. Gateway restart ---------------------------------------------------------
 log "Restarting the OpenClaw gateway..."
@@ -171,5 +152,8 @@ if grep -q mediaModels "$OPENCLAW_CONFIG"; then
   log "OK: openclaw.json has mediaModels.image."
 else
   warn "openclaw.json still lacks mediaModels.image (see the manual snippet above)."
+fi
+if grep -q "gemini-3.1-flash-image-preview" "$OPENCLAW_CONFIG"; then
+  warn "openclaw.json still references the retired image model gemini-3.1-flash-image-preview."
 fi
 log "Done. Ask the bot to generate a picture; if it still arrives without a photo: sudo ./manage.sh logs bot"

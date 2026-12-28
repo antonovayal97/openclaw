@@ -569,18 +569,21 @@ clawsaas/
    биллинг ведётся по серверным счётчикам запросов.
 4. **Изображения:** входящие изображения требуют `images.allowUrl: true` в `openclaw.json`
    (установщик выставляет); при отклонении data-URL бот сообщит об ошибке.
-   Генерация изображений идёт через встроенный инструмент агента `image_generate`
-   по OpenRouter (тот же ключ): настраивается `agents.defaults.mediaModels.image`
+   Генерация изображений настраивается через `agents.defaults.mediaModels.image`
    (установщик выставляет его при новой установке; на существующих деплоях блок
-   нужно добавить вручную — установщик предупредит, если его нет; `scripts/fix-image-gen.sh`
-   также заменяет отозванную модель `gemini-3.1-flash-image-preview` на актуальную
-   `gemini-3.1-flash-image`). Каждая
+   добавляет `scripts/fix-image-gen.sh` через `openclaw config patch` — структурный
+   JSON5-merge, работающий и на переписанном `openclaw.json`; скрипт также
+   заменяет отозванную модель `gemini-3.1-flash-image-preview` на актуальную
+   `gemini-3.1-flash-image`). В чат-сессиях OpenClaw инструмент `image_generate`
+   асинхронный (возвращает task id, а файл доставляет канал, которого у ClawSaaS
+   нет), поэтому явные запросы «нарисуй/сгенерируй картинку…» бэкенд выполняет
+   синхронно через Gateway `POST /tools/invoke` (`tools/invoke` возвращает готовые
+   outputs, см. `OpenClawService.generate_image`). Каждая
    генерация — платный запрос к OpenRouter; доступность провайдера проверяется
-   `sudo -u clawsaas openclaw infer image providers`. Доставка сгенерированного
-   файла идёт по ссылке в ответе агента (`MEDIA:file://…`): помимо `AGENTS.md`
-   в workspace, бот добавляет инструкцию о прикреплении в КАЖДЫЙ запрос
-   (`MEDIA_ATTACHMENT_DIRECTIVE` в `openclaw_service.py`) — страховка, если
-   агент не следует инструкции workspace-файла.
+   `sudo -u clawsaas openclaw infer image providers`. Если Gateway не поддерживает
+   `/tools/invoke` (404), остаётся агентский путь с инструкцией `Файл:` в каждом
+   запросе (`MEDIA_ATTACHMENT_DIRECTIVE` в `openclaw_service.py`) — страховка,
+   если агент не следует инструкции workspace-файла.
 5. **У агента есть доступ к shell/файлам workspace.** Защита — инструкции
    (`AGENTS.md` + `SAFETY_DIRECTIVE` в каждом запросе) и ежедневный бэкап
    workspace (`workspace.tar.gz`). Полностью запретить агенту выполнять
@@ -616,8 +619,8 @@ clawsaas/
 |---|---|
 | Бот не отвечает | `sudo ./manage.sh logs bot`; проверьте `TELEGRAM_BOT_TOKEN` |
 | Напоминания/дайджесты не приходят | `sudo ./manage.sh logs bot`: проверьте `SCHEDULER_ENABLED=true` и тик планировщика; настройки часового пояса и дайджеста в Mini App у пользователя; миграцию `0006_expired_notified` (`alembic current`) |
-| Сгенерированная картинка/файл не пришёл | `sudo ./manage.sh logs bot`: ищите `Skipping agent file reference` или `workspace ... is not present`; проверьте, что state dir OpenClaw смонтирован в контейнер бота (`OPENCLAW_STATE_DIR` в `.env` + volume в `docker-compose.yml`; workspace лежит внутри него), что агент сохранил файл туда и дал на него ссылку в ответе (`MEDIA:file://...`), и что `AGENTS.md` лежит в workspace агента — установщик копирует его из `openclaw/`, без него агент не знает контракт доставки |
-| Агент пишет «Готово — картинка …», а вложения нет | Быстрый фикс: `sudo ./scripts/fix-image-gen.sh` — сеет новый `AGENTS.md` в workspace агента, добавляет/исправляет `mediaModels.image` в `openclaw.json` (с бэкапами) и перезапускает gateway. Требует свежий код на сервере (скрипт сам проверяет и скажет). Проверка: `sudo -u clawsaas bash -lc 'export PATH="$HOME/.npm-global/bin:$PATH"; openclaw infer image providers'` — openrouter должен быть configured; healthcheck (`./manage.sh status`) предупреждает, если что-то из этого отсутствует |
+| Сгенерированная картинка/файл не пришёл | `sudo ./manage.sh logs bot`: для явных запросов «нарисуй/сгенерируй картинку» ищите ошибки `Gateway tool image_generate` / `/tools/invoke`; для агентских файлов — `Skipping agent file reference` или `workspace ... is not present`. Проверьте, что state dir OpenClaw смонтирован в контейнер бота (`OPENCLAW_STATE_DIR` в `.env` + volume в `docker-compose.yml`; workspace лежит внутри него), что агент сохранил файл туда и дал на него ссылку (`Файл: имя.jpg`), и что `AGENTS.md` лежит в workspace агента — установщик копирует его из `openclaw/` |
+| Агент пишет «Готово — картинка …», а вложения нет; генерация не работает | Быстрый фикс: `sudo ./scripts/fix-image-gen.sh` — сеет новый `AGENTS.md` в workspace агента, структурно добавляет/исправляет `mediaModels.image` в `openclaw.json` через `openclaw config patch` (с бэкапами) и перезапускает gateway. Требует свежий код на сервере (скрипт сам проверяет и скажет). Проверка: `sudo -u clawsaas bash -lc 'export PATH="$HOME/.npm-global/bin:$PATH"; openclaw infer image providers'` — openrouter должен быть configured; healthcheck (`./manage.sh status`) предупреждает, если что-то из этого отсутствует. Если картинка «зависла»/не пришла — `sudo ./manage.sh logs bot`: синхронная генерация идёт через `POST /tools/invoke` (`image_generate`), при 404 сервис откатывается на агента |
 | Видео не генерируется | Проверьте `VIDEO_API_KEY` и баланс OpenRouter; `VIDEO_MIN_DURATION` должен быть не меньше 5 (`heygen/heygen-video-1` поддерживает 5–30 с, иначе OpenRouter вернёт 400); `sudo ./manage.sh logs bot` |
 | `openclaw gateway` не поднят | `sudo -u clawsaas openclaw gateway status`; `openclaw doctor` |
 | 503 `agent_database_starting` | Нормально сразу после старта Gateway; ретраит автоматически |

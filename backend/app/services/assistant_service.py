@@ -31,7 +31,9 @@ from app.bot.handlers.chat import (
     _strip_gateway_media,
 )
 from app.services.knowledge_service import build_answer_prompt
+from app.services.openclaw_service import OpenClawResult
 from app.services.video_service import duration_bounds
+from app.utils.image_text import extract_image_prompt, looks_like_image_request
 from app.utils.reminder_text import extract_reminder_directives
 from app.utils.task_text import extract_task_directives
 from app.utils.timeparse import as_utc
@@ -140,7 +142,18 @@ class AssistantService:
                 text = _build_document_prompt(document.filename, extraction, text)
 
             claims_text = text
-            if document is None and text.strip():
+            image_prompt: str | None = None
+            if (
+                document is None
+                and not images
+                and looks_like_image_request(text)
+            ):
+                image_prompt = extract_image_prompt(text)
+            if (
+                image_prompt is None
+                and document is None
+                and text.strip()
+            ):
                 kb_context, _ = await services.knowledge.build_context(
                     db, user, text
                 )
@@ -148,7 +161,36 @@ class AssistantService:
                     text = f"{kb_context}\n\n{text}"
 
             started = time.monotonic()
-            result = await services.openclaw.send_message(db, user, text, images)
+            if image_prompt is not None:
+                image_result = await services.openclaw.generate_image(
+                    user, prompt=image_prompt
+                )
+                if image_result.ok and image_result.images:
+                    result = OpenClawResult(
+                        ok=True,
+                        text="Готово — картинка сгенерирована.",
+                        images=[
+                            image.to_data_url()
+                            for image in image_result.images
+                        ],
+                    )
+                elif image_result.error_code == "tool_unavailable":
+                    # Older Gateways do not expose /tools/invoke: fall back to
+                    # the regular agent path instead of failing the request.
+                    result = await services.openclaw.send_message(
+                        db, user, text, images
+                    )
+                else:
+                    result = OpenClawResult(
+                        ok=False,
+                        error=image_result.error
+                        or "Не удалось сгенерировать картинку.",
+                        error_code=image_result.error_code or "image_error",
+                    )
+            else:
+                result = await services.openclaw.send_message(
+                    db, user, text, images
+                )
         finally:
             await services.usage.release_parallel_lock(user.telegram_id)
 

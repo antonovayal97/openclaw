@@ -25,10 +25,16 @@ or CLI commands are used:
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
+import hashlib
 import logging
+import mimetypes
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from urllib.parse import urlsplit
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 import httpx
 from sqlalchemy import func, select
@@ -55,6 +61,40 @@ RESERVED_SESSION_PREFIXES = ("subagent:", "cron:", "acp:")
 
 # Upper bound for media fetched from the Gateway (generated images etc.).
 MAX_MEDIA_BYTES = 20 * 1024 * 1024
+
+# Poll interval when the Gateway starts image generation asynchronously
+# (returns a task id instead of finished files).
+IMAGE_POLL_INTERVAL_SECONDS = 5.0
+
+# Container keys that may hold generated image entries in a tool result.
+_IMAGE_CONTAINER_KEYS = frozenset(
+    {
+        "outputs",
+        "output",
+        "images",
+        "media",
+        "attachments",
+        "files",
+        "details",
+        "result",
+    }
+)
+_IMAGE_PATH_KEYS = (
+    "path",
+    "file",
+    "filePath",
+    "file_path",
+    "outputPath",
+    "output_path",
+    "localPath",
+    "local_path",
+    "mediaPath",
+    "media_path",
+)
+_IMAGE_URL_KEYS = ("url", "dataUrl", "data_url", "dataURI", "data_uri")
+_IMAGE_B64_KEYS = ("b64_json", "base64", "data_base64")
+_IMAGE_MIME_KEYS = ("mimeType", "mime_type", "mime", "contentType", "content_type")
+_IMAGE_NAME_KEYS = ("filename", "name", "fileName", "file_name")
 
 # The SaaS bot delivers only what the agent's reply references (MEDIA:file://
 # lines, file links, gateway media); generated files are invisible to the
@@ -156,6 +196,194 @@ class OpenClawResult:
     http_status: int | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+
+
+@dataclass
+class GeneratedImage:
+    """One image produced by OpenClaw's ``image_generate`` tool."""
+
+    name: str
+    mime: str
+    data: bytes
+
+    def to_data_url(self) -> str:
+        return f"data:{self.mime};base64,{base64.b64encode(self.data).decode()}"
+
+
+@dataclass
+class ImageResult:
+    """Outcome of a synchronous image generation request."""
+
+    ok: bool
+    images: list[GeneratedImage] = field(default_factory=list)
+    error: str | None = None
+    error_code: str | None = None
+    task_id: str | None = None
+
+
+def _parse_data_url(url: str) -> tuple[bytes, str] | None:
+    """Decode a ``data:image/...;base64,...`` URL into ``(bytes, mime)``."""
+    if not url.startswith("data:"):
+        return None
+    header, _, payload = url.partition(",")
+    mime = header[len("data:"):].split(";", 1)[0].strip().lower()
+    if ";base64" in header.lower():
+        try:
+            data = base64.b64decode(payload)
+        except (binascii.Error, ValueError):
+            return None
+    else:
+        data = payload.encode("utf-8", errors="replace")
+    if not data:
+        return None
+    return data, (mime or "image/png")
+
+
+def _sniff_image_mime(data: bytes) -> str:
+    """Best-effort MIME sniffing for generated image bytes."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return "application/octet-stream"
+
+
+def _looks_like_output_ref(value: str) -> bool:
+    if not value or len(value) > 4096 or "\n" in value:
+        return False
+    if value.startswith(("data:image/", "file://", "/", "http://", "https://")):
+        return True
+    suffix = Path(urlsplit(value).path).suffix.lower()
+    return suffix in {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".webp",
+        ".gif",
+        ".bmp",
+        ".avif",
+    }
+
+
+def _iter_image_output_entries(node, *, in_outputs: bool = False, depth: int = 0):
+    """Yield dicts/strings that describe generated image outputs.
+
+    The Gateway tool result shape is not strictly fixed across versions;
+    documented fields live under ``details.outputs`` (items with ``path``,
+    ``mimeType``, ...), but direct tool invocations or newer releases may
+    return plain path strings or data URLs. Walk the result defensively.
+    """
+    if depth > 8:
+        return
+    if isinstance(node, dict):
+        if any(key in node for key in (*_IMAGE_PATH_KEYS, *_IMAGE_URL_KEYS, *_IMAGE_B64_KEYS)):
+            yield node
+        for key, value in node.items():
+            lowered = str(key).lower()
+            if lowered in {"content", "text", "prompt", "requested", "normalization"}:
+                continue
+            child_in_outputs = in_outputs or lowered in _IMAGE_CONTAINER_KEYS
+            yield from _iter_image_output_entries(
+                value, in_outputs=child_in_outputs, depth=depth + 1
+            )
+    elif isinstance(node, list):
+        for item in node:
+            yield from _iter_image_output_entries(
+                item, in_outputs=in_outputs, depth=depth + 1
+            )
+    elif isinstance(node, str) and in_outputs and _looks_like_output_ref(node):
+        yield {"path": node}
+
+
+def _find_async_task_id(node, *, depth: int = 0) -> str | None:
+    """Return a background image task id when the tool returned one."""
+    if depth > 8:
+        return None
+    if isinstance(node, dict):
+        for key in ("taskId", "task_id"):
+            value = node.get(key)
+            if isinstance(value, (str, int)) and str(value).strip():
+                return str(value)
+        task = node.get("task")
+        if isinstance(task, dict):
+            value = task.get("id") or task.get("taskId") or task.get("task_id")
+            if isinstance(value, (str, int)) and str(value).strip():
+                return str(value)
+        elif isinstance(task, str) and task.strip() and not any(
+            ch.isspace() for ch in task.strip()
+        ):
+            return task.strip()[:128]
+        for value in node.values():
+            found = _find_async_task_id(value, depth=depth + 1)
+            if found:
+                return found
+    elif isinstance(node, list):
+        for item in node:
+            found = _find_async_task_id(item, depth=depth + 1)
+            if found:
+                return found
+    return None
+
+
+def _has_pending_status(node, *, depth: int = 0) -> bool:
+    """True when a tool result reports an unfinished background task."""
+    if depth > 6:
+        return False
+    if isinstance(node, dict):
+        for key in ("status", "state", "taskStatus", "task_status"):
+            value = node.get(key)
+            if isinstance(value, str) and value.strip().lower() in {
+                "pending",
+                "queued",
+                "running",
+                "in_progress",
+                "processing",
+                "generating",
+                "started",
+            }:
+                return True
+        return any(_has_pending_status(v, depth=depth + 1) for v in node.values())
+    if isinstance(node, list):
+        return any(_has_pending_status(v, depth=depth + 1) for v in node)
+    return False
+
+
+def _extract_tool_error_text(node, *, depth: int = 0) -> str | None:
+    """Extract a human-readable error from a Gateway tool result."""
+    if depth > 6:
+        return None
+    if isinstance(node, dict):
+        for key in ("error", "failure"):
+            value = node.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()[:300]
+            if isinstance(value, dict):
+                message = value.get("message")
+                if isinstance(message, str) and message.strip():
+                    return message.strip()[:300]
+        status = node.get("status")
+        if isinstance(status, str) and status.lower() in {
+            "failed",
+            "error",
+            "cancelled",
+            "canceled",
+            "expired",
+        }:
+            return status
+        for value in node.values():
+            found = _extract_tool_error_text(value, depth=depth + 1)
+            if found:
+                return found
+    elif isinstance(node, list):
+        for item in node:
+            found = _extract_tool_error_text(item, depth=depth + 1)
+            if found:
+                return found
+    return None
 
 
 def _extract_message_text(message: dict) -> str:
@@ -455,6 +683,369 @@ class OpenClawService:
             input_tokens=_as_int(usage.get("prompt_tokens")),
             output_tokens=_as_int(usage.get("completion_tokens")),
         )
+
+    # ------------------------------------------------------------------
+    # Synchronous image generation (Gateway /tools/invoke)
+    # ------------------------------------------------------------------
+
+    async def generate_image(self, user: User, *, prompt: str) -> ImageResult:
+        """Generate an image synchronously through the Gateway tool API.
+
+        OpenClaw's ``image_generate`` tool runs asynchronously inside chat
+        sessions: it returns a task id and delivers the finished media through
+        the conversation channel. The ClawSaaS HTTP integration has no
+        channel, so in a regular agent turn the image never reaches the bot.
+        The Gateway exposes a documented ``POST /tools/invoke`` endpoint that
+        runs a tool without an agent turn and returns the finished result;
+        explicit image requests use it instead of the chat surface.
+        """
+        prompt = (prompt or "").strip()
+        if not prompt:
+            return ImageResult(
+                ok=False, error="Пустое описание картинки.", error_code="empty_prompt"
+            )
+
+        agent_id = await asyncio.to_thread(self._provisioner.ensure_agent, user)
+        if agent_id is None and self._settings.openclaw_per_user_agents:
+            logger.error(
+                "Per-user agent provisioning failed for user %s; cannot "
+                "generate an image",
+                user.id,
+            )
+            return ImageResult(
+                ok=False,
+                error="AI service is temporarily unavailable",
+                error_code="isolation_unavailable",
+            )
+
+        base_workspace = (
+            Path(self.user_workspace_dir(user))
+            if agent_id
+            else Path(self._settings.openclaw_workspace_dir)
+        )
+        allowed_roots = [base_workspace]
+        if not agent_id:
+            allowed_roots.append(Path(self._settings.openclaw_state_dir))
+
+        result, error_code, error = await self._invoke_tool(
+            "image_generate", {"action": "generate", "prompt": prompt}, agent_id
+        )
+        if result is None:
+            if error_code == "tool_forbidden":
+                error = "Генерация картинок отключена в настройках сервиса."
+            elif error_code in {"timeout", "unreachable"}:
+                error = "Сервис генерации картинок недоступен. Попробуйте позже."
+            return ImageResult(ok=False, error=error, error_code=error_code)
+
+        images = await self._load_generated_images(
+            result, base_workspace, allowed_roots
+        )
+        if images:
+            return ImageResult(ok=True, images=images)
+
+        # Some Gateway versions still queue the generation asynchronously.
+        # Poll the documented status action until the task finishes or the
+        # request budget is exhausted.
+        task_id = _find_async_task_id(result)
+        if task_id or _has_pending_status(result):
+            polled = await self._poll_image_task(
+                agent_id, base_workspace, allowed_roots
+            )
+            if polled:
+                return ImageResult(ok=True, images=polled, task_id=task_id)
+            return ImageResult(
+                ok=False,
+                error=(
+                    "Картинка ещё не готова. Попробуйте ещё раз чуть позже."
+                ),
+                error_code="timeout",
+                task_id=task_id,
+            )
+
+        detail = _extract_tool_error_text(result)
+        logger.warning(
+            "image_generate returned no outputs (code=%s): %s",
+            error_code,
+            (detail or str(result))[:1000],
+        )
+        return ImageResult(
+            ok=False,
+            error="Не удалось сгенерировать картинку. Попробуйте ещё раз позже.",
+            error_code="generation_failed",
+        )
+
+    async def _invoke_tool(
+        self, tool: str, args: dict, agent_id: str | None = None
+    ) -> tuple[dict | None, str | None, str | None]:
+        """Call one Gateway tool through ``POST /tools/invoke``.
+
+        Returns ``(result, error_code, error_message)``. ``error_code`` is
+        ``tool_unavailable`` for HTTP 404 / missing tool responses so callers
+        can fall back to the regular agent path on older Gateways.
+        """
+        payload: dict = {"tool": tool, "args": args}
+        if agent_id:
+            payload["agentId"] = agent_id
+        attempts = max(1, self._settings.openclaw_max_retries_503 + 1)
+        for attempt in range(attempts):
+            try:
+                response = await self._client.post("/tools/invoke", json=payload)
+            except httpx.TimeoutException:
+                logger.warning("Gateway tool %s call timed out", tool)
+                return None, "timeout", "image generation timed out"
+            except httpx.HTTPError as exc:
+                logger.error(
+                    "Gateway tool %s unreachable: %s",
+                    tool,
+                    exc.__class__.__name__,
+                )
+                return None, "unreachable", "Gateway is unreachable"
+
+            if response.status_code == 503 and attempt < attempts - 1:
+                retry_after = _parse_retry_after(
+                    response.headers.get("Retry-After")
+                )
+                await asyncio.sleep(retry_after)
+                continue
+
+            if response.status_code == 404:
+                return (
+                    None,
+                    "tool_unavailable",
+                    "image_generate is not available on this Gateway",
+                )
+            if response.status_code == 403:
+                return (
+                    None,
+                    "tool_forbidden",
+                    "image_generate is blocked by the Gateway tool policy",
+                )
+            if response.status_code != 200:
+                message, _code = _parse_error(response)
+                logger.error(
+                    "Gateway tool %s error: status=%s message=%s",
+                    tool,
+                    response.status_code,
+                    message,
+                )
+                return None, f"http_{response.status_code}", message
+
+            try:
+                data = response.json()
+            except ValueError:
+                return None, "bad_json", "invalid response from Gateway"
+
+            if isinstance(data, dict) and data.get("ok") is False:
+                error_obj = data.get("error")
+                if isinstance(error_obj, dict):
+                    message = str(
+                        error_obj.get("message")
+                        or error_obj.get("type")
+                        or "tool call failed"
+                    )
+                    code = str(error_obj.get("code") or error_obj.get("type") or "")
+                else:
+                    message = str(error_obj or "tool call failed")
+                    code = ""
+                logger.warning("Gateway tool %s failed: %s", tool, message)
+                if code in {"not_found", "tool_not_found", "tool_unavailable"}:
+                    code = "tool_unavailable"
+                return None, code or "tool_error", message
+
+            result = data.get("result") if isinstance(data, dict) else None
+            return (result if result is not None else data), None, None
+
+        return (
+            None,
+            "retries_exhausted",
+            "Gateway tool call did not respond after retries",
+        )
+
+    async def _poll_image_task(
+        self,
+        agent_id: str | None,
+        base_workspace: Path,
+        allowed_roots: list[Path],
+    ) -> list[GeneratedImage]:
+        """Poll ``image_generate action=status`` until outputs or timeout."""
+        deadline = time.monotonic() + max(
+            30.0, self._settings.openclaw_timeout_seconds - 15.0
+        )
+        while time.monotonic() < deadline:
+            await asyncio.sleep(IMAGE_POLL_INTERVAL_SECONDS)
+            result, error_code, _error = await self._invoke_tool(
+                "image_generate", {"action": "status"}, agent_id
+            )
+            if result is None:
+                if error_code == "tool_unavailable":
+                    return []
+                continue
+            images = await self._load_generated_images(
+                result, base_workspace, allowed_roots
+            )
+            if images:
+                return images
+            if _extract_tool_error_text(result):
+                return []
+        return []
+
+    async def _load_generated_images(
+        self,
+        result: object,
+        base_workspace: Path,
+        allowed_roots: list[Path],
+    ) -> list[GeneratedImage]:
+        images: list[GeneratedImage] = []
+        seen_hashes: set[bytes] = set()
+        for entry in _iter_image_output_entries(result):
+            try:
+                loaded = await self._load_output_entry(
+                    entry, base_workspace, allowed_roots
+                )
+            except Exception:  # noqa: BLE001 - output decoding is best-effort
+                logger.exception("Failed to load generated image output")
+                loaded = None
+            if loaded is None:
+                continue
+            data, mime, name = loaded
+            if not data or len(data) > MAX_MEDIA_BYTES:
+                continue
+            digest = hashlib.sha256(data).digest()
+            if digest in seen_hashes:
+                continue
+            seen_hashes.add(digest)
+            images.append(GeneratedImage(name=name, mime=mime, data=data))
+        return images
+
+    async def _load_output_entry(
+        self,
+        entry: dict,
+        base_workspace: Path,
+        allowed_roots: list[Path],
+    ) -> tuple[bytes, str, str] | None:
+        mime = ""
+        for key in _IMAGE_MIME_KEYS:
+            value = entry.get(key)
+            if isinstance(value, str) and value.strip():
+                mime = value.split(";", 1)[0].strip().lower()
+                break
+        name = ""
+        for key in _IMAGE_NAME_KEYS:
+            value = entry.get(key)
+            if isinstance(value, str) and value.strip():
+                name = Path(value).name
+                break
+
+        for key in _IMAGE_B64_KEYS:
+            raw = entry.get(key)
+            if not isinstance(raw, str) or not raw.strip():
+                continue
+            raw = raw.strip()
+            if raw.startswith("data:"):
+                parsed = _parse_data_url(raw)
+                if parsed:
+                    data, data_mime = parsed
+                    return self._image_tuple(data, mime or data_mime, name)
+                continue
+            try:
+                data = base64.b64decode(raw)
+            except (binascii.Error, ValueError):
+                continue
+            if data:
+                return self._image_tuple(data, mime, name)
+
+        ref = ""
+        for key in (*_IMAGE_PATH_KEYS, *_IMAGE_URL_KEYS):
+            value = entry.get(key)
+            if isinstance(value, str) and value.strip():
+                ref = value.strip()
+                break
+        if not ref:
+            return None
+
+        if ref.startswith("data:"):
+            parsed = _parse_data_url(ref)
+            if parsed:
+                data, data_mime = parsed
+                return self._image_tuple(data, mime or data_mime, name)
+            return None
+
+        if ref.startswith("/api/chat/media/"):
+            media = await self.fetch_media(ref)
+            if media is None:
+                return None
+            data, content_type = media
+            return self._image_tuple(
+                data,
+                mime or content_type.split(";", 1)[0].strip().lower(),
+                name or Path(urlsplit(ref).path).name,
+            )
+
+        if ref.startswith(("http://", "https://")):
+            logger.warning(
+                "Not fetching remote generated image URL: %s", ref[:200]
+            )
+            return None
+
+        if ref.startswith("file://"):
+            parsed = urlsplit(ref)
+            path_str = unquote(parsed.path)
+            if parsed.netloc and parsed.netloc not in ("", "localhost"):
+                path_str = f"//{parsed.netloc}{path_str}"
+        else:
+            path_str = ref
+
+        candidate = Path(path_str).expanduser()
+        if not candidate.is_absolute():
+            candidate = base_workspace / candidate
+        try:
+            candidate = candidate.resolve()
+        except OSError:
+            return None
+
+        allowed = False
+        for root in allowed_roots:
+            try:
+                candidate.relative_to(root.resolve())
+                allowed = True
+                break
+            except (ValueError, OSError):
+                continue
+        if not allowed:
+            logger.warning(
+                "Refusing generated image outside the allowed workspace: %s",
+                candidate,
+            )
+            return None
+
+        try:
+            if not candidate.is_file():
+                return None
+            if candidate.stat().st_size > MAX_MEDIA_BYTES:
+                logger.warning("Generated image too large: %s", candidate)
+                return None
+            data = candidate.read_bytes()
+        except OSError:
+            logger.exception("Failed to read generated image: %s", candidate)
+            return None
+        if not data:
+            return None
+        return self._image_tuple(data, mime, name or candidate.name)
+
+    @staticmethod
+    def _image_tuple(
+        data: bytes, mime: str | None, name: str | None
+    ) -> tuple[bytes, str, str]:
+        resolved_mime = (mime or "").strip().lower()
+        if not resolved_mime or resolved_mime == "application/octet-stream":
+            resolved_mime = _sniff_image_mime(data) or "image/png"
+        if not resolved_mime.startswith("image/"):
+            resolved_mime = _sniff_image_mime(data) or "image/png"
+        final_name = name or ""
+        if not final_name:
+            ext = mimetypes.guess_extension(resolved_mime) or ".png"
+            final_name = f"image{ext}"
+        return data, resolved_mime, final_name
 
     async def fetch_media(self, media_path: str) -> tuple[bytes, str] | None:
         """Fetch a media file from the Gateway (e.g. /api/chat/media/outgoing/...).

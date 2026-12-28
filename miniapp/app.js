@@ -261,23 +261,10 @@ async function loadMe() {
   const me = await api("/me");
   state.me = me;
   if (me && me.app_name) document.title = me.app_name;
-  renderUser();
   renderSubscription();
   renderChatTools();
 }
 
-function renderUser() {
-  const el = $("username");
-  if (!el) return;
-  const u = state.me && state.me.user;
-  const tgUser = state.tg && state.tg.initDataUnsafe && state.tg.initDataUnsafe.user;
-  let name = "";
-  if (u && u.username) name = "@" + u.username;
-  else if (tgUser && tgUser.username) name = "@" + tgUser.username;
-  else if (tgUser && tgUser.first_name) name = tgUser.first_name;
-  else if (u && u.telegram_id) name = String(u.telegram_id);
-  el.textContent = name;
-}
 
 function videoDurationBounds() {
   const limits = (state.me && state.me.limits) || {};
@@ -1767,7 +1754,6 @@ async function onSettingsSubmit(event) {
     const data = await api("/settings", { method: "PATCH", json: body });
     if (data && data.ok) {
       if (state.me && data.user) state.me.user = data.user;
-      renderUser();
       renderSettings();
       toast("Настройки сохранены");
     } else {
