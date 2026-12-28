@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0d12">
   <title>ClawSaaS — Админ-панель</title>
   <link rel="stylesheet" href="assets/css/style.css">
 </head>
@@ -11,7 +13,7 @@
   <!-- Login view -->
   <div id="login-view" class="login-wrap">
     <form id="login-form" class="login-card" autocomplete="off">
-      <h1>🦞 ClawSaaS Admin</h1>
+      <h1><span class="brand-logo" aria-hidden="true">🦞</span> ClawSaaS Admin</h1>
       <p class="muted">Вход в административную панель</p>
       <label for="login-username">Имя</label>
       <input id="login-username" name="username" type="text" required autocomplete="username">
@@ -25,29 +27,37 @@
   <!-- App view -->
   <div id="app-view" class="hidden">
     <header class="topbar">
-      <div class="brand">🦞 ClawSaaS Admin</div>
+      <div class="brand"><span class="brand-logo" aria-hidden="true">🦞</span><span>ClawSaaS Admin</span></div>
       <div class="topbar-right">
         <span id="admin-name" class="muted"></span>
         <button id="logout-btn" class="btn">Выйти</button>
       </div>
     </header>
 
-    <nav class="tabs">
-      <button class="tab-btn active" data-tab="dashboard">Dashboard</button>
-      <button class="tab-btn" data-tab="users">Users</button>
-      <button class="tab-btn" data-tab="subscriptions">Subscriptions</button>
-      <button class="tab-btn" data-tab="payments">Payments</button>
-      <button class="tab-btn" data-tab="reminders">Reminders</button>
-      <button class="tab-btn" data-tab="system">System</button>
-      <button class="tab-btn" data-tab="settings">Settings</button>
+    <nav class="tabs" aria-label="Разделы админ-панели">
+      <button class="tab-btn active" data-tab="dashboard"><span class="nav-icon" aria-hidden="true">📊</span><span>Обзор</span></button>
+      <button class="tab-btn" data-tab="users"><span class="nav-icon" aria-hidden="true">👥</span><span>Пользователи</span></button>
+      <button class="tab-btn" data-tab="subscriptions"><span class="nav-icon" aria-hidden="true">💳</span><span>Подписки</span></button>
+      <button class="tab-btn" data-tab="payments"><span class="nav-icon" aria-hidden="true">💶</span><span>Платежи</span></button>
+      <button class="tab-btn" data-tab="reminders"><span class="nav-icon" aria-hidden="true">⏰</span><span>Напоминания</span></button>
+      <button class="tab-btn" data-tab="system"><span class="nav-icon" aria-hidden="true">🩺</span><span>Система</span></button>
+      <button class="tab-btn" data-tab="settings"><span class="nav-icon" aria-hidden="true">⚙️</span><span>Настройки</span></button>
     </nav>
 
     <main>
       <section id="tab-dashboard" class="tab">
+        <div class="page-head">
+          <h1>Обзор</h1>
+          <p>Ключевые показатели сервиса</p>
+        </div>
         <div id="dashboard-cards" class="cards"></div>
       </section>
 
       <section id="tab-users" class="tab hidden">
+        <div class="page-head">
+          <h1>Пользователи</h1>
+          <p>Поиск и управление доступом</p>
+        </div>
         <div class="toolbar">
           <input id="users-search" type="search" placeholder="Поиск: Telegram ID или username">
           <button id="users-search-btn" class="btn">Найти</button>
@@ -67,6 +77,10 @@
       </section>
 
       <section id="tab-subscriptions" class="tab hidden">
+        <div class="page-head">
+          <h1>Подписки</h1>
+          Активные, истёкшие и отменённые подписки
+        </div>
         <div class="toolbar">
           <select id="subs-filter">
             <option value="active">Активные</option>
@@ -88,6 +102,10 @@
       </section>
 
       <section id="tab-payments" class="tab hidden">
+        <div class="page-head">
+          <h1>Платежи</h1>
+          <p>История транзакций</p>
+        </div>
         <div class="table-wrap">
           <table id="payments-table">
             <thead>
@@ -102,6 +120,10 @@
       </section>
 
       <section id="tab-reminders" class="tab hidden">
+        <div class="page-head">
+          <h1>Напоминания</h1>
+          <p>Очередь и статусы отправки</p>
+        </div>
         <div class="toolbar">
           <select id="reminders-filter">
             <option value="">Все</option>
@@ -125,6 +147,10 @@
       </section>
 
       <section id="tab-system" class="tab hidden">
+        <div class="page-head">
+          <h1>Система</h1>
+          <p>Состояние сервисов и ошибки AI</p>
+        </div>
         <div id="system-cards" class="cards"></div>
         <h2>Последние ошибки AI</h2>
         <div class="table-wrap">
@@ -138,6 +164,10 @@
       </section>
 
       <section id="tab-settings" class="tab hidden">
+        <div class="page-head">
+          <h1>Настройки</h1>
+          <p>Тарифы и параметры сервиса</p>
+        </div>
         <h2>Тарифы</h2>
         <div class="table-wrap">
           <table id="plans-table">
