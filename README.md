@@ -175,6 +175,10 @@ sudo ./manage.sh uninstall           # удаление (требует UNINSTAL
 | `OCR_API_URL` | Эндпоинт OCR (по умолчанию OpenRouter `/api/v1/chat/completions`) |
 | `OCR_MODEL` | Vision-модель для OCR (по умолчанию `openai/gpt-4o-mini`) |
 | `OCR_MAX_PAGES` | Максимум страниц скана PDF для OCR (по умолчанию 10) |
+| `IMAGE_API_KEY` | Ключ OpenRouter для резервной генерации картинок (Images API); пусто — используется `VIDEO_API_KEY`/`OCR_API_KEY`/`STT_API_KEY`, затем откат на инструмент OpenClaw |
+| `IMAGE_API_URL` | Эндпоинт Images API (по умолчанию OpenRouter `/api/v1/images`) |
+| `IMAGE_MODEL` | Модель генерации картинок (по умолчанию `google/gemini-3.1-flash-image`) |
+| `IMAGE_TIMEOUT_SECONDS` | Таймаут запроса генерации картинки (по умолчанию 180) |
 | `VIDEO_API_KEY` | Ключ OpenRouter для генерации видео (Videos API); пусто — генерация видео отключена |
 | `VIDEO_API_URL` | Эндпоинт Videos API (по умолчанию OpenRouter `/api/v1/videos`) |
 | `VIDEO_MODEL` | Модель генерации видео (по умолчанию `heygen/heygen-video-1`) |
@@ -580,10 +584,14 @@ clawsaas/
    синхронно через Gateway `POST /tools/invoke` (`tools/invoke` возвращает готовые
    outputs, см. `OpenClawService.generate_image`). Каждая
    генерация — платный запрос к OpenRouter; доступность провайдера проверяется
-   `sudo -u clawsaas openclaw infer image providers`. Если Gateway не поддерживает
-   `/tools/invoke` (404), остаётся агентский путь с инструкцией `Файл:` в каждом
-   запросе (`MEDIA_ATTACHMENT_DIRECTIVE` в `openclaw_service.py`) — страховка,
-   если агент не следует инструкции workspace-файла.
+   `sudo -u clawsaas openclaw infer image providers`. Если инструмент в сессии
+   OpenClaw недоступен (`tools/invoke` вернул 404/ошибку или инструмент не выдан
+   агенту), `OpenClawService.generate_image` автоматически использует прямой
+   резервный генератор OpenRouter Images API (`ImageService`, ключ `IMAGE_API_KEY`
+   или `VIDEO_API_KEY`/`OCR_API_KEY`/`STT_API_KEY` — установщик заполняет их одним
+   ключом OpenRouter). Если ключа нет, остаётся агентский путь с инструкцией `Файл:`
+   в каждом запросе (`MEDIA_ATTACHMENT_DIRECTIVE` в `openclaw_service.py`) —
+   страховка, если агент не следует инструкции workspace-файла.
 5. **У агента есть доступ к shell/файлам workspace.** Защита — инструкции
    (`AGENTS.md` + `SAFETY_DIRECTIVE` в каждом запросе) и ежедневный бэкап
    workspace (`workspace.tar.gz`). Полностью запретить агенту выполнять
@@ -620,6 +628,7 @@ clawsaas/
 | Бот не отвечает | `sudo ./manage.sh logs bot`; проверьте `TELEGRAM_BOT_TOKEN` |
 | Напоминания/дайджесты не приходят | `sudo ./manage.sh logs bot`: проверьте `SCHEDULER_ENABLED=true` и тик планировщика; настройки часового пояса и дайджеста в Mini App у пользователя; миграцию `0006_expired_notified` (`alembic current`) |
 | Сгенерированная картинка/файл не пришёл | `sudo ./manage.sh logs bot`: для явных запросов «нарисуй/сгенерируй картинку» ищите ошибки `Gateway tool image_generate` / `/tools/invoke`; для агентских файлов — `Skipping agent file reference` или `workspace ... is not present`. Проверьте, что state dir OpenClaw смонтирован в контейнер бота (`OPENCLAW_STATE_DIR` в `.env` + volume в `docker-compose.yml`; workspace лежит внутри него), что агент сохранил файл туда и дал на него ссылку (`Файл: имя.jpg`), и что `AGENTS.md` лежит в workspace агента — установщик копирует его из `openclaw/` |
+| Агент отвечает «генератор изображений в этой сессии недоступен» | Инструмент `image_generate` не выдан сессии OpenClaw. Проверьте `sudo -u clawsaas bash -lc 'export PATH="$HOME/.npm-global/bin:$PATH"; openclaw infer image providers'` (openrouter должен быть configured) и `sudo ./scripts/fix-image-gen.sh`. Для работы без инструмента задайте `IMAGE_API_KEY` (или `VIDEO_API_KEY`/`OCR_API_KEY` — используется тот же ключ OpenRouter) в `.env`: `OpenClawService.generate_image` автоматически включает прямой резервный генератор OpenRouter Images API (`ImageService`) |
 | Агент пишет «Готово — картинка …», а вложения нет; генерация не работает | Быстрый фикс: `sudo ./scripts/fix-image-gen.sh` — сеет новый `AGENTS.md` в workspace агента, структурно добавляет/исправляет `mediaModels.image` в `openclaw.json` через `openclaw config patch` (с бэкапами) и перезапускает gateway. Требует свежий код на сервере (скрипт сам проверяет и скажет). Проверка: `sudo -u clawsaas bash -lc 'export PATH="$HOME/.npm-global/bin:$PATH"; openclaw infer image providers'` — openrouter должен быть configured; healthcheck (`./manage.sh status`) предупреждает, если что-то из этого отсутствует. Если картинка «зависла»/не пришла — `sudo ./manage.sh logs bot`: синхронная генерация идёт через `POST /tools/invoke` (`image_generate`), при 404 сервис откатывается на агента |
 | Видео не генерируется | Проверьте `VIDEO_API_KEY` и баланс OpenRouter; `VIDEO_MIN_DURATION` должен быть не меньше 5 (`heygen/heygen-video-1` поддерживает 5–30 с, иначе OpenRouter вернёт 400); `sudo ./manage.sh logs bot` |
 | `openclaw gateway` не поднят | `sudo -u clawsaas openclaw gateway status`; `openclaw doctor` |

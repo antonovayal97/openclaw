@@ -87,6 +87,18 @@ class Settings(BaseSettings):
     ocr_timeout_seconds: float = 120.0
     ocr_max_pages: int = 10
 
+    # --- Image generation fallback (OpenRouter Images API) ---
+    # Used when OpenClaw's built-in image_generate tool is unavailable in the
+    # agent session (tool hidden by policy/config, or async inside chat).
+    # Empty value falls back to VIDEO_API_KEY / OCR_API_KEY / STT_API_KEY —
+    # install.sh fills all of them with the same OpenRouter key.
+    image_api_key: str = ""
+    image_api_url: str = "https://openrouter.ai/api/v1/images"
+    image_model: str = "google/gemini-3.1-flash-image"
+    image_aspect_ratio: str = ""
+    image_resolution: str = ""
+    image_timeout_seconds: float = 180.0
+
     # --- Video generation (OpenRouter Videos API) ---
     # Asynchronous submit-poll-download API (POST /api/v1/videos). Empty
     # VIDEO_API_KEY disables video generation: the bot reports it as

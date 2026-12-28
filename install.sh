@@ -215,6 +215,18 @@ if [[ -f "$ENV_FILE" ]]; then
     } >> "$ENV_FILE"
     log "VIDEO_API_KEY appended to .env (video generation enabled)."
   fi
+
+  # Image generation fallback (OpenRouter Images API) — appended once,
+  # reusing the OpenRouter key collected in this run.
+  if ! grep -q '^IMAGE_API_KEY=' "$ENV_FILE"; then
+    {
+      echo ""
+      echo "# Image generation fallback (OpenRouter Images API) — appended by install.sh"
+      echo "IMAGE_API_KEY=${OPENROUTER_API_KEY}"
+      echo "IMAGE_MODEL=google/gemini-3.1-flash-image"
+    } >> "$ENV_FILE"
+    log "IMAGE_API_KEY appended to .env (image generation fallback enabled)."
+  fi
 else
   SECRET_KEY="$(gen_secret 32)"
   OPENCLAW_GATEWAY_TOKEN="$(gen_secret 32)"
@@ -260,6 +272,11 @@ STT_MODEL=openai/whisper-large-v3
 # above; set OCR_API_KEY= (empty) to disable OCR.
 OCR_API_KEY=${OPENROUTER_API_KEY}
 OCR_MODEL=openai/gpt-4o-mini
+
+# Image generation fallback (OpenRouter Images API). Reuses the OpenRouter
+# key collected above; used when OpenClaw's image_generate tool is unavailable.
+IMAGE_API_KEY=${OPENROUTER_API_KEY}
+IMAGE_MODEL=google/gemini-3.1-flash-image
 
 # Video generation (OpenRouter Videos API). Reuses the OpenRouter key collected
 # above; set VIDEO_API_KEY= (empty) to disable video generation.

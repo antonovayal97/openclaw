@@ -44,6 +44,7 @@ from app.config import Settings
 from app.models.usage import UsageRecord
 from app.models.user import User
 from app.services.agent_provisioner import AgentProvisioner
+from app.services.image_service import ImageService
 from app.utils.reminder_text import (
     build_reminder_directive,
     looks_like_reminder_request,
@@ -432,6 +433,7 @@ class OpenClawService:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
         self._provisioner = AgentProvisioner(settings)
+        self._image_fallback = ImageService(settings)
         self._client = httpx.AsyncClient(
             base_url=settings.openclaw_gateway_url.rstrip("/"),
             timeout=httpx.Timeout(
@@ -442,6 +444,7 @@ class OpenClawService:
 
     async def aclose(self) -> None:
         await self._client.aclose()
+        await self._image_fallback.aclose()
 
     # ------------------------------------------------------------------
     # Session management
@@ -731,6 +734,9 @@ class OpenClawService:
             "image_generate", {"action": "generate", "prompt": prompt}, agent_id
         )
         if result is None:
+            fallback = await self._generate_image_fallback(prompt)
+            if fallback is not None:
+                return fallback
             if error_code == "tool_forbidden":
                 error = "Генерация картинок отключена в настройках сервиса."
             elif error_code in {"timeout", "unreachable"}:
@@ -753,6 +759,9 @@ class OpenClawService:
             )
             if polled:
                 return ImageResult(ok=True, images=polled, task_id=task_id)
+            fallback = await self._generate_image_fallback(prompt)
+            if fallback is not None:
+                return fallback
             return ImageResult(
                 ok=False,
                 error=(
@@ -768,10 +777,35 @@ class OpenClawService:
             error_code,
             (detail or str(result))[:1000],
         )
+        fallback = await self._generate_image_fallback(prompt)
+        if fallback is not None:
+            return fallback
         return ImageResult(
             ok=False,
             error="Не удалось сгенерировать картинку. Попробуйте ещё раз позже.",
             error_code="generation_failed",
+        )
+
+    async def _generate_image_fallback(self, prompt: str) -> ImageResult | None:
+        """Direct OpenRouter Images API fallback.
+
+        Returns ``None`` when no OpenRouter-backed key is configured, so
+        callers keep the Gateway error (notably ``tool_unavailable`` for
+        older Gateways, which triggers the agent fallback path).
+        """
+        if not self._image_fallback.enabled:
+            return None
+        result = await self._image_fallback.generate(prompt)
+        if result.ok and result.images:
+            return ImageResult(
+                ok=True,
+                images=[
+                    GeneratedImage(name=img.name, mime=img.mime, data=img.data)
+                    for img in result.images
+                ],
+            )
+        return ImageResult(
+            ok=False, error=result.error, error_code=result.error_code
         )
 
     async def _invoke_tool(

@@ -7,6 +7,7 @@ the request shape, output parsing, workspace confinement, and the fallback
 signal for Gateways without the tool endpoint.
 """
 
+import base64
 import json
 from pathlib import Path
 
@@ -15,6 +16,7 @@ import httpx
 from app.config import get_settings
 from app.models import User
 from app.services.agent_provisioner import AgentProvisioner
+from app.services.image_service import ImageService
 from tests.conftest import make_mock_service
 from tests.helpers import next_telegram_id
 from app.utils.image_text import extract_image_prompt, looks_like_image_request
@@ -162,4 +164,92 @@ async def test_generate_image_reports_tool_unavailable(db, tmp_path):
 
     assert not result.ok
     assert result.error_code == "tool_unavailable"
+    await service.aclose()
+
+
+async def test_image_service_generates_from_b64(tmp_path):
+    settings = _settings(tmp_path).model_copy(
+        update={"image_api_key": "sk-or-test-key"}
+    )
+    captured = {}
+
+    def handler(request):
+        captured["auth"] = request.headers.get("Authorization")
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "created": 1,
+                "data": [
+                    {
+                        "b64_json": base64.b64encode(PNG_BYTES).decode(),
+                        "media_type": "image/png",
+                    }
+                ],
+            },
+        )
+
+    service = ImageService(settings)
+    await service.aclose()
+    service._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler)
+    )
+    result = await service.generate("кот на Луне")
+
+    assert result.ok
+    assert len(result.images) == 1
+    image = result.images[0]
+    assert image.mime == "image/png"
+    assert image.data == PNG_BYTES
+    assert image.to_data_url().startswith("data:image/png;base64,")
+    assert captured["auth"] == "Bearer sk-or-test-key"
+    assert captured["body"]["prompt"] == "кот на Луне"
+    assert captured["body"]["response_format"] == "b64_json"
+    await service.aclose()
+
+
+async def test_generate_image_falls_back_to_openrouter(db, tmp_path):
+    settings = _settings(tmp_path).model_copy(
+        update={"image_api_key": "sk-or-test-key"}
+    )
+    _write_config(Path(settings.openclaw_config_file), {"agents": {"defaults": {}}})
+    user = User(telegram_id=next_telegram_id(), username="fallback")
+    db.add(user)
+    await db.commit()
+
+    called = {"gateway": 0, "openrouter": 0}
+
+    def gateway_handler(request):
+        called["gateway"] += 1
+        return httpx.Response(404, json={"error": {"message": "Tool not found"}})
+
+    def image_handler(request):
+        called["openrouter"] += 1
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "b64_json": base64.b64encode(PNG_BYTES).decode(),
+                        "media_type": "image/png",
+                    }
+                ]
+            },
+        )
+
+    service = await make_mock_service(gateway_handler, settings=settings)
+    fallback = ImageService(settings)
+    await fallback.aclose()
+    fallback._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(image_handler)
+    )
+    await service._image_fallback.aclose()
+    service._image_fallback = fallback
+
+    result = await service.generate_image(user, prompt="кот")
+
+    assert result.ok
+    assert len(result.images) == 1
+    assert result.images[0].data == PNG_BYTES
+    assert called == {"gateway": 1, "openrouter": 1}
     await service.aclose()
