@@ -96,8 +96,25 @@ function fmtPrice(cents, currency) {
   return value + " " + (currency || "EUR");
 }
 
+const PRIORITY_ORDER = ["low", "medium", "high", "urgent"];
+
 function priorityMeta(priority) {
   return PRIORITY_META[priority] || PRIORITY_META.medium;
+}
+
+function nextPriority(priority) {
+  const index = PRIORITY_ORDER.indexOf(priority);
+  if (index < 0) return "medium";
+  return PRIORITY_ORDER[(index + 1) % PRIORITY_ORDER.length];
+}
+
+function isTaskOverdue(task) {
+  if (!task || !task.due_at) return false;
+  if (task.status === "done" || task.status === "completed") return false;
+  const raw = String(task.due_at);
+  const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? raw : raw + "Z";
+  const due = new Date(normalized);
+  return !isNaN(due.getTime()) && due.getTime() < Date.now();
 }
 
 function haptic(type) {
@@ -856,12 +873,31 @@ async function loadTasks() {
   renderTasks();
 }
 
+function renderTaskSummary() {
+  const el = $("tasks-summary");
+  if (!el) return;
+  const count = state.tasks.length;
+  let text = "";
+  if (state.taskView === "goals") {
+    if (state.goals.length) text = "Целей: " + state.goals.length;
+  } else if (state.taskView === "today") {
+    if (count) text = "Задач на сегодня: " + count;
+  } else if (state.taskView === "week") {
+    if (count) text = "Задач на неделю: " + count;
+  } else if (count) {
+    text = "Активных задач: " + count;
+  }
+  el.textContent = text;
+  el.classList.toggle("hidden", !text);
+}
+
 function renderTasks() {
   const goalsEl = $("goals-list");
   const listEl = $("tasks-list");
   if (!goalsEl || !listEl) return;
   goalsEl.innerHTML = "";
   listEl.innerHTML = "";
+  renderTaskSummary();
 
   if (state.taskView === "goals" && state.goals.length) {
     for (const g of state.goals) {
@@ -875,10 +911,10 @@ function renderTasks() {
       card.innerHTML =
         '<div class="goal-head">' +
           '<div class="goal-name">' + esc(g.goal || "Без цели") + "</div>" +
-          '<div class="goal-count">' + done + "/" + total + "</div>" +
+          '<div class="goal-count">' + done + "/" + total + (total ? " · " + pct + "%" : "") + "</div>" +
         "</div>" +
-        '<div class="goal-bar"><div style="width:' + pct + '%"></div></div>' +
-        '<div class="task-meta"><span>Выполнено: ' + done + "</span><span>В работе: " + active + "</span></div>";
+        '<div class="goal-bar" role="progressbar" aria-valuemin="0" aria-valuemax="' + total + '" aria-valuenow="' + done + '" aria-label="Прогресс цели"><div style="width:' + pct + '%"></div></div>' +
+        '<div class="task-meta"><span>✅ Выполнено: ' + done + "</span><span>🔄 В работе: " + active + "</span></div>";
       goalsEl.appendChild(card);
     }
   }
@@ -887,9 +923,12 @@ function renderTasks() {
     if (!(state.taskView === "goals" && state.goals.length)) {
       const empty = document.createElement("div");
       empty.className = "empty-state";
-      empty.textContent = state.taskView === "goals"
+      const emptyText = state.taskView === "goals"
         ? "Целей пока нет. Создайте задачу с целью через чат."
-        : "Задач нет. Добавьте первую задачу через чат.";
+        : "Задач нет. Создайте первую задачу через чат.";
+      empty.innerHTML =
+        '<div class="empty-text">' + esc(emptyText) + "</div>" +
+        '<button class="btn primary empty-action" type="button" data-action="add-chat">💬 Создать в чате</button>';
       listEl.appendChild(empty);
     }
     return;
@@ -906,54 +945,94 @@ function renderTaskCard(task) {
 
   const pm = priorityMeta(task.priority);
   const done = task.status === "done" || task.status === "completed";
+  const overdue = isTaskOverdue(task);
+  const nextPm = priorityMeta(nextPriority(task.priority));
 
   const meta = [];
-  if (task.goal) meta.push("🎯 " + esc(task.goal));
-  if (task.due_at) meta.push("📅 " + esc(fmtDate(task.due_at)));
-  if (done) meta.push("✅ Готово");
+  if (task.goal) {
+    meta.push('<span class="task-meta-item">🎯 ' + esc(task.goal) + "</span>");
+  }
+  if (task.due_at) {
+    meta.push(
+      '<span class="task-meta-item' + (overdue ? " overdue" : "") + '">' +
+        (overdue ? "⚠️ Просрочено · " : "📅 ") + esc(fmtDate(task.due_at)) +
+      "</span>"
+    );
+  }
+  if (done) meta.push('<span class="task-meta-item">✅ Готово</span>');
+
+  const actions = [];
+  if (!done) {
+    actions.push(
+      '<button class="task-action complete" type="button" data-action="complete" data-id="' + esc(task.id) + '" aria-label="Отметить задачу выполненной">✅ <span>Выполнить</span></button>'
+    );
+  }
+  actions.push(
+    '<button class="task-action" type="button" data-action="priority" data-id="' + esc(task.id) + '" aria-label="Сменить приоритет: сейчас ' + esc(pm.label) + ', следующий ' + esc(nextPm.label) + '" title="Следующий приоритет: ' + esc(nextPm.label) + '">🔥 <span>Приоритет</span></button>'
+  );
+  actions.push(
+    '<button class="task-action danger" type="button" data-action="delete" data-id="' + esc(task.id) + '" aria-label="Удалить задачу">🗑 <span>Удалить</span></button>'
+  );
 
   card.innerHTML =
     '<div class="task-head">' +
       '<div class="task-title' + (done ? " done" : "") + '">' + esc(task.title || "Без названия") + "</div>" +
       '<span class="badge priority-' + esc(task.priority || "medium") + '">' + pm.emoji + " " + esc(pm.label) + "</span>" +
     "</div>" +
-    (meta.length
-      ? '<div class="task-meta">' + meta.map((m) => "<span>" + m + "</span>").join("") + "</div>"
-      : "") +
-    '<div class="task-actions">' +
-      (done
-        ? ""
-        : '<button class="icon-btn" type="button" data-action="complete" data-id="' + esc(task.id) + '" aria-label="Выполнить">✅</button>') +
-      '<button class="icon-btn" type="button" data-action="priority" data-id="' + esc(task.id) + '" aria-label="Сменить приоритет">🔥</button>' +
-      '<button class="icon-btn" type="button" data-action="delete" data-id="' + esc(task.id) + '" aria-label="Удалить">🗑</button>' +
-    "</div>";
+    (meta.length ? '<div class="task-meta">' + meta.join("") + "</div>" : "") +
+    '<div class="task-actions">' + actions.join("") + "</div>";
   return card;
 }
 
 async function onTasksListClick(event) {
   const btn = event.target.closest("button[data-action]");
   if (!btn) return;
-  const id = btn.getAttribute("data-id");
   const action = btn.getAttribute("data-action");
+  if (action === "add-chat") {
+    haptic("light");
+    openChatForAdd();
+    return;
+  }
+  const id = btn.getAttribute("data-id");
   if (!id || !action) return;
 
-  btn.disabled = true;
+  const card = btn.closest(".task-card");
+  const buttons = card
+    ? Array.from(card.querySelectorAll("button[data-action]"))
+    : [btn];
+  const setBusy = (busy) => {
+    buttons.forEach((b) => { b.disabled = busy; });
+    if (card) card.classList.toggle("is-busy", busy);
+  };
+
+  setBusy(true);
   try {
     if (action === "complete") {
       await api("/tasks/" + encodeURIComponent(id) + "/complete", { method: "POST" });
+      toast("Задача выполнена");
+      haptic("success");
     } else if (action === "priority") {
-      await api("/tasks/" + encodeURIComponent(id) + "/priority", { method: "POST" });
+      const data = await api("/tasks/" + encodeURIComponent(id) + "/priority", { method: "POST" });
+      const updated = data && data.task;
+      toast("Приоритет: " + priorityMeta(updated && updated.priority).label);
+      haptic("light");
     } else if (action === "delete") {
+      const titleEl = card ? card.querySelector(".task-title") : null;
+      const title = titleEl ? titleEl.textContent.trim() : "";
+      const ok = await confirmDialog(title ? "Удалить задачу «" + title + "»?" : "Удалить задачу?");
+      if (!ok) {
+        setBusy(false);
+        return;
+      }
       await api("/tasks/" + encodeURIComponent(id), { method: "DELETE" });
+      toast("Задача удалена");
+      haptic("warning");
     }
     await loadTasks();
-    if (action === "complete") haptic("success");
-    else if (action === "delete") haptic("warning");
-    else haptic("light");
   } catch (err) {
     if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
     toast((err && err.message) || "Ошибка", "error");
-    btn.disabled = false;
+    setBusy(false);
   }
 }
 
@@ -1486,8 +1565,11 @@ function bindEvents() {
       const btn = event.target.closest("button[data-view]");
       if (!btn) return;
       state.taskView = btn.getAttribute("data-view") || "all";
+      haptic("light");
       document.querySelectorAll("#task-filters .chip").forEach((c) => {
-        c.classList.toggle("active", c === btn);
+        const active = c === btn;
+        c.classList.toggle("active", active);
+        c.setAttribute("aria-pressed", active ? "true" : "false");
       });
       loadTasks().catch(handleLoadError);
     });

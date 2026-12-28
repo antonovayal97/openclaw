@@ -44,18 +44,19 @@
 
       <section id="tab-tasks" class="section">
         <div class="chips" id="task-filters" role="group" aria-label="Фильтр задач">
-          <button class="chip active" type="button" data-view="all">Все</button>
-          <button class="chip" type="button" data-view="today">Сегодня</button>
-          <button class="chip" type="button" data-view="week">Неделя</button>
-          <button class="chip" type="button" data-view="goals">Цели</button>
+          <button class="chip active" type="button" data-view="all" aria-pressed="true">📋 Все</button>
+          <button class="chip" type="button" data-view="today" aria-pressed="false">📅 Сегодня</button>
+          <button class="chip" type="button" data-view="week" aria-pressed="false">🗓 Неделя</button>
+          <button class="chip" type="button" data-view="goals" aria-pressed="false">🎯 Цели</button>
         </div>
 
         <div class="card tip-card">
-          <h3>Добавление через чат</h3>
-          <p class="muted small">Напишите в чат, например: «Создай задачу завтра в 10:00 оплатить счёт».</p>
-          <button id="task-add-chat" class="btn primary" type="button">💬 Добавить в чате</button>
+          <h3>Новая задача</h3>
+          <p class="muted small">Опишите задачу в чате — ассистент добавит её с приоритетом и сроком. Например: «Создай задачу завтра в 10:00 оплатить счёт».</p>
+          <button id="task-add-chat" class="btn primary" type="button">💬 Создать задачу в чате</button>
         </div>
 
+        <div id="tasks-summary" class="list-summary hidden" aria-live="polite"></div>
         <div id="goals-list" class="list"></div>
         <div id="tasks-list" class="list"></div>
       </section>

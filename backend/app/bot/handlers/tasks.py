@@ -74,13 +74,13 @@ def _task_buttons(task, view: str) -> list[InlineKeyboardButton]:
     tid = str(task.id)
     return [
         InlineKeyboardButton(
-            text="✅", callback_data=f"task:done:{view}:{tid}"
+            text="✅ Готово", callback_data=f"task:done:{view}:{tid}"
         ),
         InlineKeyboardButton(
-            text="🔥", callback_data=f"task:prio:{view}:{tid}"
+            text="🔥 Приоритет", callback_data=f"task:prio:{view}:{tid}"
         ),
         InlineKeyboardButton(
-            text="🗑", callback_data=f"task:del:{view}:{tid}"
+            text="🗑 Удалить", callback_data=f"task:del:{view}:{tid}"
         ),
     ]
 
