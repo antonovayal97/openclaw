@@ -76,6 +76,13 @@ def _is_video_api_url(url: str, api_url: str) -> bool:
     return target.path.startswith(prefix)
 
 
+def duration_bounds(settings: Settings) -> tuple[int, int]:
+    """Return the allowed (min, max) clip length in seconds."""
+    min_duration = max(1, settings.video_min_duration)
+    max_duration = max(min_duration, settings.video_max_duration)
+    return min_duration, max_duration
+
+
 class VideoService:
     """Client for OpenRouter's asynchronous Video Generation API."""
 
@@ -118,14 +125,19 @@ class VideoService:
                 ok=False, error="Empty prompt", error_code="empty_prompt"
             )
 
-        max_duration = max(1, self._settings.video_max_duration)
+        min_duration, max_duration = duration_bounds(self._settings)
         if duration is None:
-            effective_duration = min(self._settings.video_duration, max_duration)
+            effective_duration = min(
+                max(self._settings.video_duration, min_duration), max_duration
+            )
         else:
-            if duration < 1:
+            if duration < min_duration:
                 return VideoResult(
                     ok=False,
-                    error="Invalid video duration",
+                    error=(
+                        f"Video duration {duration}s is below the minimum of "
+                        f"{min_duration}s"
+                    ),
                     error_code="invalid_duration",
                 )
             if duration > max_duration:

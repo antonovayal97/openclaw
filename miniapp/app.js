@@ -257,12 +257,43 @@ function renderUser() {
   el.textContent = name;
 }
 
+function videoDurationBounds() {
+  const limits = (state.me && state.me.limits) || {};
+  let min = Number(limits.video_min_duration);
+  let max = Number(limits.video_max_duration);
+  if (!Number.isFinite(min) || min < 1) min = 3;
+  if (!Number.isFinite(max) || max < min) max = Math.max(min, 10);
+  let def = Number(limits.video_default_duration);
+  if (!Number.isFinite(def) || def < min || def > max) {
+    def = Math.min(Math.max(5, min), max);
+  }
+  return { min: min, max: max, def: def };
+}
+
+function renderVideoDurations(reset) {
+  const select = $("video-duration");
+  if (!select) return;
+  const bounds = videoDurationBounds();
+  const current = Number(select.value);
+  select.innerHTML = "";
+  for (let d = bounds.min; d <= bounds.max; d++) {
+    const opt = document.createElement("option");
+    opt.value = String(d);
+    opt.textContent = d + " с";
+    select.appendChild(opt);
+  }
+  const keep =
+    !reset && Number.isFinite(current) && current >= bounds.min && current <= bounds.max;
+  select.value = String(keep ? current : bounds.def);
+}
+
 function renderChatTools() {
   const videoTab = $("gen-tab-video");
   if (!videoTab) return;
   const enabled = !!(state.me && state.me.features && state.me.features.video);
   videoTab.classList.toggle("hidden", !enabled);
   if (!enabled && state.genMode === "video") setGenMode("image");
+  renderVideoDurations(false);
 }
 
 async function loadHistory() {
@@ -722,6 +753,7 @@ function openGenModal(mode) {
   if (videoPrompt) videoPrompt.value = "";
   if (videoImage) videoImage.value = "";
   if (videoStatus) videoStatus.textContent = "";
+  renderVideoDurations(true);
   $("gen-modal").classList.remove("hidden");
   const tg = state.tg;
   if (tg && tg.BackButton && typeof tg.BackButton.show === "function") {
@@ -817,9 +849,13 @@ async function generateVideo() {
 
   const status = $("video-status");
   const btn = $("video-generate");
+  const durationEl = $("video-duration");
+  const duration = durationEl ? parseInt(durationEl.value, 10) : NaN;
   state.generatingVideo = true;
   btn.disabled = true;
-  status.textContent = "Генерация видео… Это может занять несколько минут.";
+  status.textContent = Number.isFinite(duration)
+    ? "Генерация видео (" + duration + " с)… Это может занять несколько минут."
+    : "Генерация видео… Это может занять несколько минут.";
 
   try {
     let image = null;
@@ -831,7 +867,9 @@ async function generateVideo() {
       image = await readFileAsDataURL(file);
     }
 
-    const data = await api("/video", { method: "POST", json: { prompt: prompt, image: image } });
+    const payload = { prompt: prompt, image: image };
+    if (Number.isFinite(duration)) payload.duration = duration;
+    const data = await api("/video", { method: "POST", json: payload });
 
     if (data && data.ok && data.video) {
       const mime = data.mime || "video/mp4";

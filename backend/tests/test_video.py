@@ -372,6 +372,30 @@ async def test_invalid_duration_is_rejected():
     assert result.error_code == "invalid_duration"
 
 
+async def test_duration_below_min_is_rejected():
+    captured: dict = {}
+    service = await _service(_completed_handler(captured), video_min_duration=3)
+    result = await service.generate("prompt", duration=2)
+
+    assert not result.ok
+    assert result.error_code == "invalid_duration"
+    assert "3" in result.error
+    # Rejected before any HTTP request is made.
+    assert "requests" not in captured
+
+
+async def test_default_duration_is_clamped_to_min():
+    captured: dict = {}
+    service = await _service(
+        _completed_handler(captured), video_duration=1, video_min_duration=3
+    )
+    result = await service.generate("prompt")
+
+    assert result.ok
+    payload = json.loads(captured["requests"][0].content)
+    assert payload["duration"] == 3
+
+
 # --- /video handler helpers ------------------------------------------------
 
 

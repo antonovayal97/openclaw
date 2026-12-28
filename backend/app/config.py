@@ -98,9 +98,11 @@ class Settings(BaseSettings):
     video_resolution: str = "768p"
     video_aspect_ratio: str = "16:9"
     video_duration: int = 5
-    # Hard cap on the generated clip length (seconds). Requests above it are
-    # rejected and the default duration is clamped to it, so a misconfigured
-    # VIDEO_DURATION cannot produce unexpectedly long (and expensive) videos.
+    # Allowed clip length range (seconds). Requests outside it are rejected and
+    # the default duration is clamped into it, so a misconfigured
+    # VIDEO_DURATION cannot produce unexpectedly short or long (and expensive)
+    # videos.
+    video_min_duration: int = 3
     video_max_duration: int = 10
     # Per-request HTTP timeout (submit/poll/download).
     video_timeout_seconds: float = 120.0

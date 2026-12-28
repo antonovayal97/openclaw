@@ -22,6 +22,7 @@ from aiogram.types import BufferedInputFile, Message, PhotoSize
 from app.bot.common import get_user_by_telegram, send_plans
 from app.bot.context import BotServices
 from app.bot.handlers.chat import _typing_loop
+from app.services.video_service import duration_bounds
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +33,7 @@ router = Router()
 DEFAULT_IMAGE_PROMPT = "Плавное движение камеры, естественное освещение"
 
 
-def _video_usage(default_duration: int, max_duration: int) -> str:
+def _video_usage(min_duration: int, default_duration: int, max_duration: int) -> str:
     return (
         "🎬 <b>Генерация видео</b>\n\n"
         "Отправьте описание сцены после команды:\n"
@@ -40,7 +41,8 @@ def _video_usage(default_duration: int, max_duration: int) -> str:
         "Можно приложить фото как первый кадр: отправьте фото с подписью "
         "<code>/video описание сцены</code> или ответьте на фото командой "
         "<code>/video описание сцены</code>.\n\n"
-        f"Длительность: {default_duration} с (максимум {max_duration} с).\n"
+        f"Длительность: от {min_duration} до {max_duration} с "
+        f"(по умолчанию {default_duration} с).\n"
         "Генерация занимает несколько минут — дождитесь ответа."
     )
 
@@ -67,9 +69,13 @@ async def cmd_video(message: Message, services: BotServices) -> None:
     prompt = _video_prompt(message)
     photo = _source_photo(message)
     if not prompt and photo is None:
-        max_duration = max(1, services.settings.video_max_duration)
-        default_duration = min(services.settings.video_duration, max_duration)
-        await message.answer(_video_usage(default_duration, max_duration))
+        min_duration, max_duration = duration_bounds(services.settings)
+        default_duration = min(
+            max(services.settings.video_duration, min_duration), max_duration
+        )
+        await message.answer(
+            _video_usage(min_duration, default_duration, max_duration)
+        )
         return
     if not services.video.enabled:
         await message.answer("⚠️ Генерация видео не настроена.")

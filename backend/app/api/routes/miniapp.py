@@ -26,6 +26,7 @@ from app.schemas.miniapp import (
 )
 from app.security import validate_init_data
 from app.services.container import CoreServices
+from app.services.video_service import duration_bounds
 from app.utils.recurrence import normalize_recurrence
 from app.utils.timeparse import as_utc, get_timezone, is_valid_timezone
 from app.utils.timezones import timezone_catalog
@@ -161,6 +162,10 @@ async def get_me(
 ):
     services = get_services(request)
     settings = services.settings
+    video_min_duration, video_max_duration = duration_bounds(settings)
+    video_default_duration = min(
+        max(settings.video_duration, video_min_duration), video_max_duration
+    )
     subscription = await services.subscriptions.get_active_subscription(db, user)
     plan = subscription.plan if subscription else None
     plans = await services.subscriptions.list_plans(db)
@@ -189,6 +194,9 @@ async def get_me(
             "reminder_max_per_user": settings.reminder_max_per_user,
             "task_max_per_user": settings.task_max_per_user,
             "max_upload_mb": settings.max_upload_mb,
+            "video_min_duration": video_min_duration,
+            "video_max_duration": video_max_duration,
+            "video_default_duration": video_default_duration,
         },
         "support_email": settings.admin_email,
         "app_name": settings.app_name,
@@ -595,5 +603,9 @@ async def generate_video(
     if image and not image.startswith("data:image/"):
         raise HTTPException(status_code=400, detail="Некорректное изображение")
     return await services.assistant.generate_video(
-        db, user, prompt=payload.prompt, image_data_url=image
+        db,
+        user,
+        prompt=payload.prompt,
+        image_data_url=image,
+        duration=payload.duration,
     )

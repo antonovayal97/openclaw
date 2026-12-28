@@ -45,3 +45,4 @@ class SettingsUpdateRequest(BaseModel):
 class VideoRequest(BaseModel):
     prompt: str
     image: str | None = None
+    duration: int | None = None

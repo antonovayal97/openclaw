@@ -30,6 +30,7 @@ from app.bot.handlers.chat import (
     _strip_file_references,
     _strip_gateway_media,
 )
+from app.services.video_service import duration_bounds
 from app.utils.reminder_text import extract_reminder_directives
 from app.utils.task_text import extract_task_directives
 from app.utils.timeparse import as_utc
@@ -380,6 +381,7 @@ class AssistantService:
         *,
         prompt: str,
         image_data_url: str | None = None,
+        duration: int | None = None,
     ) -> dict:
         services = self._services
 
@@ -424,6 +426,18 @@ class AssistantService:
                 "error_code": "rate_limit",
             }
 
+        if duration is not None:
+            min_duration, max_duration = duration_bounds(services.settings)
+            if duration < min_duration or duration > max_duration:
+                return {
+                    "ok": False,
+                    "error": (
+                        f"Длительность видео должна быть от {min_duration} "
+                        f"до {max_duration} с."
+                    ),
+                    "error_code": "invalid_duration",
+                }
+
         lock_ttl = int(services.settings.video_max_poll_seconds) + 60
         if not await services.usage.acquire_parallel_lock(
             user.telegram_id, ttl_seconds=lock_ttl
@@ -446,7 +460,7 @@ class AssistantService:
 
             started = time.monotonic()
             result = await services.video.generate(
-                prompt, first_frame_url=image_data_url
+                prompt, duration=duration, first_frame_url=image_data_url
             )
             latency_ms = int((time.monotonic() - started) * 1000)
             await services.usage.record(
