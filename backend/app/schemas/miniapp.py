@@ -46,3 +46,28 @@ class VideoRequest(BaseModel):
     prompt: str
     image: str | None = None
     duration: int | None = None
+
+
+class KnowledgeNoteRequest(BaseModel):
+    title: str = ""
+    content: str
+    category: str = "personal"
+
+
+class KnowledgeDocumentRequest(BaseModel):
+    filename: str
+    mime_type: str = "application/octet-stream"
+    data_base64: str
+    category: str = "personal"
+    title: str | None = None
+
+
+class KnowledgeUpdateRequest(BaseModel):
+    title: str | None = None
+    content: str | None = None
+    category: str | None = None
+
+
+class KnowledgeAskRequest(BaseModel):
+    question: str
+    category: str | None = None

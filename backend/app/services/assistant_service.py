@@ -30,6 +30,7 @@ from app.bot.handlers.chat import (
     _strip_file_references,
     _strip_gateway_media,
 )
+from app.services.knowledge_service import build_answer_prompt
 from app.services.video_service import duration_bounds
 from app.utils.reminder_text import extract_reminder_directives
 from app.utils.task_text import extract_task_directives
@@ -62,6 +63,15 @@ class AssistantReply:
     error_code: str | None = None
 
 
+@dataclass
+class KnowledgeAnswer:
+    ok: bool
+    answer: str = ""
+    sources: list[dict] = field(default_factory=list)
+    error: str | None = None
+    error_code: str | None = None
+
+
 class AssistantService:
     def __init__(self, services: CoreServices) -> None:
         self._services = services
@@ -78,49 +88,9 @@ class AssistantService:
     ) -> AssistantReply:
         services = self._services
 
-        if user.is_blocked:
-            return AssistantReply(
-                False, error="Ваш доступ заблокирован.", error_code="blocked"
-            )
-
-        subscription = await services.subscriptions.get_active_subscription(db, user)
-        if subscription is None or subscription.plan is None:
-            return AssistantReply(
-                False,
-                error="Для общения с AI нужна активная подписка.",
-                error_code="no_subscription",
-            )
-
-        limits = await services.usage.check_limits(db, user, subscription.plan)
-        if not limits.allowed:
-            if limits.reason == "monthly_limit":
-                message = (
-                    f"Исчерпан месячный лимит запросов "
-                    f"({subscription.plan.requests_per_month}). "
-                    "Продлите подписку или смените тариф."
-                )
-            else:
-                message = (
-                    f"Исчерпан дневной лимит запросов "
-                    f"({subscription.plan.daily_request_limit}). Попробуйте завтра."
-                )
-            return AssistantReply(
-                False, error=message, error_code=limits.reason or "limit"
-            )
-
-        if not await services.usage.check_rate_limit(user.telegram_id):
-            return AssistantReply(
-                False,
-                error="Слишком много запросов. Подождите минуту.",
-                error_code="rate_limit",
-            )
-
-        if not await services.usage.acquire_parallel_lock(user.telegram_id):
-            return AssistantReply(
-                False,
-                error="Дождитесь завершения предыдущего запроса.",
-                error_code="busy",
-            )
+        access_error = await self._check_access(db, user)
+        if access_error is not None:
+            return access_error
 
         try:
             if voice is not None:
@@ -168,6 +138,14 @@ class AssistantService:
                 if text.strip():
                     memory_text += f" {text.strip()}"
                 text = _build_document_prompt(document.filename, extraction, text)
+
+            claims_text = text
+            if document is None and text.strip():
+                kb_context, _ = await services.knowledge.build_context(
+                    db, user, text
+                )
+                if kb_context:
+                    text = f"{kb_context}\n\n{text}"
 
             started = time.monotonic()
             result = await services.openclaw.send_message(db, user, text, images)
@@ -309,7 +287,7 @@ class AssistantService:
                 "Не удалось прикрепить файл. Если ошибка повторяется — "
                 "обратитесь в поддержку."
             )
-        elif _claims_media_without_attachment(reply_text, text, refs_total):
+        elif _claims_media_without_attachment(reply_text, claims_text, refs_total):
             errors.append(
                 "Агент ответил так, будто приложил картинку или файл, но "
                 "вложения нет — вероятно, генерация не удалась. Попробуйте ещё раз."
@@ -373,6 +351,122 @@ class AssistantService:
             created_tasks=tasks_payload,
             errors=errors,
         )
+
+    async def _check_access(self, db, user) -> AssistantReply | None:
+        """Validate subscription/limits and acquire the per-user AI lock.
+
+        Returns an error reply when the request must not proceed. On success
+        the caller owns the parallel lock and must release it in ``finally``.
+        """
+        services = self._services
+        if user.is_blocked:
+            return AssistantReply(
+                False, error="Ваш доступ заблокирован.", error_code="blocked"
+            )
+
+        subscription = await services.subscriptions.get_active_subscription(db, user)
+        if subscription is None or subscription.plan is None:
+            return AssistantReply(
+                False,
+                error="Для общения с AI нужна активная подписка.",
+                error_code="no_subscription",
+            )
+
+        limits = await services.usage.check_limits(db, user, subscription.plan)
+        if not limits.allowed:
+            if limits.reason == "monthly_limit":
+                message = (
+                    f"Исчерпан месячный лимит запросов "
+                    f"({subscription.plan.requests_per_month}). "
+                    "Продлите подписку или смените тариф."
+                )
+            else:
+                message = (
+                    f"Исчерпан дневной лимит запросов "
+                    f"({subscription.plan.daily_request_limit}). Попробуйте завтра."
+                )
+            return AssistantReply(
+                False, error=message, error_code=limits.reason or "limit"
+            )
+
+        if not await services.usage.check_rate_limit(user.telegram_id):
+            return AssistantReply(
+                False,
+                error="Слишком много запросов. Подождите минуту.",
+                error_code="rate_limit",
+            )
+
+        if not await services.usage.acquire_parallel_lock(user.telegram_id):
+            return AssistantReply(
+                False,
+                error="Дождитесь завершения предыдущего запроса.",
+                error_code="busy",
+            )
+        return None
+
+    async def ask_knowledge(
+        self,
+        db,
+        user,
+        *,
+        question: str,
+        category: str | None = None,
+    ) -> KnowledgeAnswer:
+        """Answer a question using only the user's knowledge base context."""
+        services = self._services
+        question = (question or "").strip()
+        if not question:
+            return KnowledgeAnswer(
+                False, error="Введите вопрос.", error_code="empty_question"
+            )
+
+        access_error = await self._check_access(db, user)
+        if access_error is not None:
+            return KnowledgeAnswer(
+                False,
+                error=access_error.error,
+                error_code=access_error.error_code,
+            )
+
+        try:
+            context, sources = await services.knowledge.build_context(
+                db, user, question, category=category
+            )
+            if not context:
+                return KnowledgeAnswer(
+                    False,
+                    error=(
+                        "В базе знаний не найдено материалов по вашему вопросу. "
+                        "Добавьте документы или заметки."
+                    ),
+                    error_code="no_context",
+                )
+            prompt = build_answer_prompt(question, context)
+            started = time.monotonic()
+            result = await services.openclaw.send_message(db, user, prompt)
+        finally:
+            await services.usage.release_parallel_lock(user.telegram_id)
+
+        latency_ms = int((time.monotonic() - started) * 1000)
+        await services.usage.record(
+            db,
+            user.id,
+            status="ok" if result.ok else "error",
+            input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens,
+            latency_ms=latency_ms,
+            model=services.settings.openclaw_model,
+        )
+        if not result.ok:
+            return KnowledgeAnswer(
+                False,
+                error=result.error or "Ошибка AI-сервиса",
+                error_code=result.error_code or "ai_error",
+            )
+        answer = _redact_internal_names(
+            _strip_gateway_media(_strip_file_references(result.text or ""))
+        )
+        return KnowledgeAnswer(ok=True, answer=answer, sources=sources)
 
     async def generate_video(
         self,

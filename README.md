@@ -20,12 +20,13 @@ Telegram. Каждый клиент получает логически изол
 9. [Telegram-бот](#telegram-бот)
 10. [Напоминания, планировщик и дайджесты](#напоминания-планировщик-и-дайджесты)
 11. [Платежи](#платежи)
-12. [Безопасность](#безопасность)
-13. [Резервное копирование](#резервное-копирование)
-14. [Тестирование](#тестирование)
-15. [Структура проекта](#структура-проекта)
-16. [Известные ограничения](#известные-ограничения)
-17. [Устранение неполадок](#устранение-неполадок)
+12. [Персональная база знаний](#персональная-база-знаний)
+13. [Безопасность](#безопасность)
+14. [Резервное копирование](#резервное-копирование)
+15. [Тестирование](#тестирование)
+16. [Структура проекта](#структура-проекта)
+17. [Известные ограничения](#известные-ограничения)
+18. [Устранение неполадок](#устранение-неполадок)
 
 ---
 
@@ -413,6 +414,35 @@ Stub-страница оплаты (`backend/app/api/routes/pay.py`): `GET /pay/
 Инфраструктура идемпотентности и тесты готовы (`test_usage.py`,
 `test_subscriptions.py`, `test_pay.py`).
 
+## Персональная база знаний
+
+В Mini App есть раздел **«База»** — личное хранилище заметок и документов
+пользователя с поиском и ответами по загруженным материалам.
+
+- **Заметки и идеи.** Создаются в Mini App (`POST /api/miniapp/knowledge/notes`),
+  редактируются и удаляются. Если заголовок не указан, берётся первая строка
+  текста.
+- **Загрузка документов.** `POST /api/miniapp/knowledge/documents` принимает
+  PDF, DOCX, XLSX, PPTX (через `DocumentService`, включая OCR сканов),
+  текстовые файлы (TXT, MD, CSV, JSON и др.) и изображения (OCR, если настроен).
+  Текст извлекается, разбивается на перекрывающиеся чанки и сохраняется в БД.
+- **Категории:** `work` (Работа), `business` (Бизнес), `learning` (Обучение),
+  `personal` (Личное). Категория задаётся при создании и может быть изменена.
+- **Поиск.** `GET /api/miniapp/knowledge/search?q=...&category=...` — лексический
+  поиск по чанкам пользователя с ранжированием и сниппетами. Работает одинаково
+  на SQLite и PostgreSQL без дополнительных расширений.
+- **Ответы по материалам.** `POST /api/miniapp/knowledge/ask` находит релевантные
+  чанки, передаёт их агенту как контекст и возвращает ответ со списком
+  источников. Обычный чат также автоматически подмешивает релевантные
+  материалы из базы знаний пользователя. Требуется активная подписка и
+  соблюдаются общие лимиты запросов.
+- **Изоляция и GDPR.** Все записи привязаны к `user_id`; удаление аккаунта
+  стирает материалы и чанки (`knowledge_items_deleted`,
+  `knowledge_chunks_deleted`).
+- **Лимиты.** `KNOWLEDGE_MAX_ITEMS_PER_USER` (по умолчанию 500),
+  `KNOWLEDGE_CONTEXT_MAX_CHARS` (6000) и `KNOWLEDGE_CONTEXT_MAX_CHUNKS` (5)
+  управляют размером базы и контекста для AI.
+
 ## Безопасность
 
 - HTTPS everywhere (HSTS, TLS 1.2/1.3), nginx rate limiting.
@@ -469,7 +499,7 @@ pip install -r requirements.txt
 pytest tests/ -v
 ```
 
-291 тест: регистрация, авторизация, CSRF, подписки, webhook-подпись и
+318 тестов: регистрация, авторизация, CSRF, подписки, webhook-подпись и
 идемпотентность, stub-страница оплаты и webhook-активация, защита от подмены
 тарифа, лимиты, rate limiting, изоляция сессий и данных, директивы
 безопасности/вложений, ошибки OpenClaw (409/503/timeout/unreachable),
@@ -479,8 +509,9 @@ GDPR-удаление, парсинг времени напоминаний, п�
 напоминаний, напоминание об окончании подписки, уведомление об истёкшей
 подписке, дайджесты, идемпотентность), админ-эндпоинты напоминаний и настроек
 дайджеста, извлечение PDF/DOCX/XLSX/PPTX, OCR сканов PDF (MockTransport),
-ошибки парсинга и шифрованные PDF. Тесты используют временную SQLite-БД и
-MockTransport — внешние сервисы не нужны.
+ошибки парсинга и шифрованные PDF, персональная база знаний (заметки,
+загрузка документов, категории, поиск, RAG-ответы, изоляция и GDPR). Тесты
+используют временную SQLite-БД и MockTransport — внешние сервисы не нужны.
 
 ## Структура проекта
 
@@ -502,16 +533,17 @@ clawsaas/
 │   │   ├── dependencies.py
 │   │   ├── api/routes/         # health, admin
 │   │   ├── bot/                # aiogram 3: main, context, common, handlers/
-│   │   ├── services/           # openclaw, stt, ocr, document, usage, memory,
-│   │   │                       # subscription, payment, reminder, task, digest, scheduler
+│   │   ├── services/           # openclaw, stt, ocr, document, knowledge, usage,
+│   │   │                       # memory, subscription, payment, reminder, task,
+│   │   │                       # digest, scheduler
 │   │   ├── models/             # user, subscription, usage, payment, message,
-│   │   │                       # system_setting, reminder, task
+│   │   │                       # system_setting, reminder, task, knowledge
 │   │   ├── schemas/
 │   │   ├── middleware/         # ServicesMiddleware
 │   │   ├── security/           # password (argon2), tokens, csrf
 │   │   └── utils/              # text, timeparse, recurrence, reminder_text, task_text
-│   ├── migrations/             # alembic: 0001..0009
-│   └── tests/                  # pytest: тесты backend (включая test_tasks.py)
+│   ├── migrations/             # alembic: 0001..0010
+│   └── tests/                  # pytest: тесты backend (включая test_tasks.py, test_knowledge.py)
 ├── admin/                      # SPA админ-панели
 ├── nginx/                      # nginx.conf + conf.d шаблон сайта
 ├── scripts/                    # backup.sh, restore.sh, healthcheck.sh, fix-image-gen.sh

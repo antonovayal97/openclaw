@@ -72,6 +72,68 @@
         <div id="reminders-list" class="list"></div>
       </section>
 
+      <section id="tab-knowledge" class="section">
+        <div class="card form-card">
+          <h3>🔎 Поиск по базе знаний</h3>
+          <form id="kb-search-form" class="kb-search" autocomplete="off">
+            <input id="kb-search-input" type="search" placeholder="Например: условия договора" aria-label="Поиск по базе знаний">
+            <button class="btn primary" type="submit">Найти</button>
+          </form>
+          <div id="kb-search-results" class="list"></div>
+        </div>
+
+        <div class="card form-card">
+          <h3>💬 Спросить по материалам</h3>
+          <form id="kb-ask-form" class="form-card" autocomplete="off">
+            <label class="field">Вопрос
+              <textarea id="kb-ask-input" rows="2" placeholder="Что написано в моих документах о…"></textarea>
+            </label>
+            <button class="btn primary" type="submit">Спросить</button>
+          </form>
+          <div id="kb-answer" class="kb-answer hidden" aria-live="polite"></div>
+        </div>
+
+        <div class="chips" id="kb-filters" role="group" aria-label="Категории базы знаний">
+          <button class="chip active" type="button" data-category="" aria-pressed="true">Все</button>
+          <button class="chip" type="button" data-category="work" aria-pressed="false">💼 Работа</button>
+          <button class="chip" type="button" data-category="business" aria-pressed="false">📈 Бизнес</button>
+          <button class="chip" type="button" data-category="learning" aria-pressed="false">🎓 Обучение</button>
+          <button class="chip" type="button" data-category="personal" aria-pressed="false">🏠 Личное</button>
+        </div>
+
+        <div id="kb-list" class="list"></div>
+
+        <div class="card form-card">
+          <h3>📝 Новая заметка</h3>
+          <form id="kb-note-form" class="form-card" autocomplete="off">
+            <label class="field">Заголовок
+              <input id="kb-note-title" type="text" maxlength="500" placeholder="Необязательно">
+            </label>
+            <label class="field">Текст
+              <textarea id="kb-note-content" rows="4" placeholder="Идея, мысль, конспект…"></textarea>
+            </label>
+            <label class="field">Категория
+              <select id="kb-note-category"></select>
+            </label>
+            <button class="btn primary" type="submit">Сохранить заметку</button>
+          </form>
+        </div>
+
+        <div class="card form-card">
+          <h3>📎 Загрузить документ</h3>
+          <form id="kb-upload-form" class="form-card" autocomplete="off">
+            <label class="field">Файл
+              <input id="kb-file-input" type="file" accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.json,image/*">
+            </label>
+            <label class="field">Категория
+              <select id="kb-upload-category"></select>
+            </label>
+            <div id="kb-upload-status" class="muted small"></div>
+            <button class="btn primary" type="submit">Загрузить</button>
+          </form>
+        </div>
+      </section>
+
       <section id="tab-subscription" class="section">
         <div id="subscription-card"></div>
         <div id="usage-card"></div>
@@ -136,6 +198,7 @@
       <button class="tab-btn active" type="button" data-tab="chat" aria-current="page"><span class="tab-icon">💬</span><span>Чат</span></button>
       <button class="tab-btn" type="button" data-tab="tasks"><span class="tab-icon">✅</span><span>Задачи</span></button>
       <button class="tab-btn" type="button" data-tab="reminders"><span class="tab-icon">⏰</span><span>Напоминания</span></button>
+      <button class="tab-btn" type="button" data-tab="knowledge"><span class="tab-icon">📚</span><span>База</span></button>
       <button class="tab-btn" type="button" data-tab="subscription"><span class="tab-icon">💳</span><span>Подписка</span></button>
       <button class="tab-btn" type="button" data-tab="settings"><span class="tab-icon">⚙️</span><span>Настройки</span></button>
     </nav>

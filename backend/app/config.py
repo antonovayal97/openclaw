@@ -142,6 +142,12 @@ class Settings(BaseSettings):
     task_max_per_user: int = 200
     task_retention_days: int = 30
 
+    # --- Personal knowledge base ---
+    knowledge_max_items_per_user: int = 500
+    # Maximum context handed to the AI when answering from the knowledge base.
+    knowledge_context_max_chars: int = 6000
+    knowledge_context_max_chunks: int = 5
+
     # --- Deployment metadata ---
     domain: str = "example.com"
     admin_email: str = "admin@example.com"

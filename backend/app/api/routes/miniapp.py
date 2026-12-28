@@ -12,13 +12,17 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.bot.handlers.chat import DocumentInput, VoiceAudio
+from app.bot.handlers.chat import DocumentInput, VoiceAudio, _document_error_text
 from app.config import get_settings
 from app.dependencies import get_db
 from app.models import Plan, User
 from app.schemas.miniapp import (
     ChatRequest,
     CheckoutRequest,
+    KnowledgeAskRequest,
+    KnowledgeDocumentRequest,
+    KnowledgeNoteRequest,
+    KnowledgeUpdateRequest,
     ReminderCreateRequest,
     SettingsUpdateRequest,
     TaskCreateRequest,
@@ -26,6 +30,12 @@ from app.schemas.miniapp import (
 )
 from app.security import validate_init_data
 from app.services.container import CoreServices
+from app.services.knowledge_service import (
+    DEFAULT_CATEGORY,
+    knowledge_categories,
+    knowledge_category_label,
+    normalize_category,
+)
 from app.services.video_service import duration_bounds
 from app.utils.recurrence import normalize_recurrence
 from app.utils.timeparse import as_utc, get_timezone, is_valid_timezone
@@ -154,6 +164,38 @@ def _serialize_reminder(reminder) -> dict:
     }
 
 
+def _serialize_knowledge_item(item, *, include_content: bool = False) -> dict:
+    data = {
+        "id": str(item.id),
+        "kind": item.kind,
+        "category": item.category,
+        "category_label": knowledge_category_label(item.category),
+        "title": item.title,
+        "filename": item.filename,
+        "mime_type": item.mime_type,
+        "size_bytes": int(item.size_bytes or 0),
+        "preview": (item.content or "")[:200],
+        "created_at": _iso(item.created_at),
+        "updated_at": _iso(item.updated_at),
+    }
+    if include_content:
+        data["content"] = item.content or ""
+    return data
+
+
+def _knowledge_error_text(extraction) -> str:
+    if extraction.error_code == "unsupported":
+        return (
+            "Этот формат не поддерживается. Загрузите PDF, DOCX, XLSX, PPTX, "
+            "TXT, MD, CSV, JSON или изображение."
+        )
+    if extraction.error_code == "ocr_disabled":
+        return "Для изображений и сканов нужен OCR, но он не настроен."
+    if extraction.error_code == "empty":
+        return "В файле не найден текст."
+    return _document_error_text(extraction)
+
+
 @router.get("/me")
 async def get_me(
     request: Request,
@@ -189,10 +231,12 @@ async def get_me(
             "stt": bool(settings.stt_api_key),
             "ocr": bool(settings.ocr_api_key),
             "video": bool(settings.video_api_key),
+            "knowledge": True,
         },
         "limits": {
             "reminder_max_per_user": settings.reminder_max_per_user,
             "task_max_per_user": settings.task_max_per_user,
+            "knowledge_max_items_per_user": settings.knowledge_max_items_per_user,
             "max_upload_mb": settings.max_upload_mb,
             "video_min_duration": video_min_duration,
             "video_max_duration": video_max_duration,
@@ -504,6 +548,227 @@ async def cancel_reminder(
     cancelled = await services.reminders.cancel(db, user, reminder_id)
     if cancelled is None:
         raise HTTPException(status_code=404, detail="Напоминание не найдено")
+    return {"ok": True}
+
+
+@router.get("/knowledge")
+async def list_knowledge(
+    request: Request,
+    category: str = "",
+    kind: str = "",
+    q: str = "",
+    user: User = Depends(get_miniapp_user),
+    db: AsyncSession = Depends(get_db),
+):
+    services = get_services(request)
+    cat = None
+    if category:
+        cat = normalize_category(category, default=None)
+        if cat is None:
+            raise HTTPException(status_code=400, detail="Некорректная категория")
+    kind_filter = kind if kind in {"note", "document"} else None
+    items = await services.knowledge.list_items(
+        db, user, category=cat, kind=kind_filter, query=q
+    )
+    return {
+        "items": [_serialize_knowledge_item(item) for item in items],
+        "categories": knowledge_categories(),
+    }
+
+
+@router.post("/knowledge/notes")
+async def create_knowledge_note(
+    payload: KnowledgeNoteRequest,
+    request: Request,
+    user: User = Depends(get_miniapp_user),
+    db: AsyncSession = Depends(get_db),
+):
+    services = get_services(request)
+    content = payload.content.strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="Введите текст заметки")
+    category = normalize_category(payload.category, default=DEFAULT_CATEGORY)
+    if category is None:
+        raise HTTPException(status_code=400, detail="Некорректная категория")
+    limit = services.settings.knowledge_max_items_per_user
+    if await services.knowledge.count_items(db, user) >= limit:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Достигнут лимит материалов в базе знаний ({limit})",
+        )
+    item = await services.knowledge.create_note(
+        db, user, title=payload.title, content=content, category=category
+    )
+    return {
+        "ok": True,
+        "item": _serialize_knowledge_item(item, include_content=True),
+    }
+
+
+@router.post("/knowledge/documents")
+async def upload_knowledge_document(
+    payload: KnowledgeDocumentRequest,
+    request: Request,
+    user: User = Depends(get_miniapp_user),
+    db: AsyncSession = Depends(get_db),
+):
+    services = get_services(request)
+    settings = services.settings
+    category = normalize_category(payload.category, default=DEFAULT_CATEGORY)
+    if category is None:
+        raise HTTPException(status_code=400, detail="Некорректная категория")
+    try:
+        data = base64.b64decode(payload.data_base64, validate=True)
+    except (binascii.Error, ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Некорректный файл")
+    if not data:
+        raise HTTPException(status_code=400, detail="Файл пуст")
+    max_bytes = settings.max_upload_mb * 1024 * 1024
+    if len(data) > max_bytes:
+        raise HTTPException(status_code=413, detail="Файл слишком большой")
+    limit = settings.knowledge_max_items_per_user
+    if await services.knowledge.count_items(db, user) >= limit:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Достигнут лимит материалов в базе знаний ({limit})",
+        )
+    item, extraction = await services.knowledge.add_document(
+        db,
+        user,
+        filename=payload.filename,
+        mime_type=payload.mime_type,
+        data=data,
+        category=category,
+        title=payload.title,
+    )
+    if item is None:
+        raise HTTPException(
+            status_code=400, detail=_knowledge_error_text(extraction)
+        )
+    return {
+        "ok": True,
+        "item": _serialize_knowledge_item(item, include_content=True),
+        "truncated": extraction.truncated,
+        "ocr_used": extraction.ocr_used,
+    }
+
+
+@router.get("/knowledge/search")
+async def search_knowledge(
+    request: Request,
+    q: str = "",
+    category: str = "",
+    limit: int = 10,
+    user: User = Depends(get_miniapp_user),
+    db: AsyncSession = Depends(get_db),
+):
+    services = get_services(request)
+    query = q.strip()
+    if not query:
+        raise HTTPException(status_code=400, detail="Введите поисковый запрос")
+    cat = None
+    if category:
+        cat = normalize_category(category, default=None)
+        if cat is None:
+            raise HTTPException(status_code=400, detail="Некорректная категория")
+    hits = await services.knowledge.search(
+        db, user, query, category=cat, limit=max(1, min(limit, 50))
+    )
+    return {
+        "query": query,
+        "results": [
+            {
+                "item": _serialize_knowledge_item(hit.item),
+                "snippet": hit.snippet,
+                "score": round(hit.score, 3),
+            }
+            for hit in hits
+        ],
+    }
+
+
+@router.post("/knowledge/ask")
+async def ask_knowledge(
+    payload: KnowledgeAskRequest,
+    request: Request,
+    user: User = Depends(get_miniapp_user),
+    db: AsyncSession = Depends(get_db),
+):
+    services = get_services(request)
+    category = None
+    if payload.category:
+        category = normalize_category(payload.category, default=None)
+        if category is None:
+            raise HTTPException(status_code=400, detail="Некорректная категория")
+    answer = await services.assistant.ask_knowledge(
+        db, user, question=payload.question, category=category
+    )
+    return {
+        "ok": answer.ok,
+        "answer": answer.answer,
+        "sources": answer.sources,
+        "error": answer.error,
+        "error_code": answer.error_code,
+    }
+
+
+@router.get("/knowledge/{item_id}")
+async def get_knowledge_item(
+    item_id: str,
+    request: Request,
+    user: User = Depends(get_miniapp_user),
+    db: AsyncSession = Depends(get_db),
+):
+    services = get_services(request)
+    item = await services.knowledge.get_item(db, user, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Материал не найден")
+    return {"item": _serialize_knowledge_item(item, include_content=True)}
+
+
+@router.patch("/knowledge/{item_id}")
+async def update_knowledge_item(
+    item_id: str,
+    payload: KnowledgeUpdateRequest,
+    request: Request,
+    user: User = Depends(get_miniapp_user),
+    db: AsyncSession = Depends(get_db),
+):
+    services = get_services(request)
+    category = None
+    if payload.category is not None:
+        category = normalize_category(payload.category, default=None)
+        if category is None:
+            raise HTTPException(status_code=400, detail="Некорректная категория")
+    if payload.content is not None and not payload.content.strip():
+        raise HTTPException(status_code=400, detail="Текст заметки не может быть пустым")
+    item = await services.knowledge.update_item(
+        db,
+        user,
+        item_id,
+        title=payload.title,
+        content=payload.content,
+        category=category,
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail="Материал не найден")
+    return {
+        "ok": True,
+        "item": _serialize_knowledge_item(item, include_content=True),
+    }
+
+
+@router.delete("/knowledge/{item_id}")
+async def delete_knowledge_item(
+    item_id: str,
+    request: Request,
+    user: User = Depends(get_miniapp_user),
+    db: AsyncSession = Depends(get_db),
+):
+    services = get_services(request)
+    deleted = await services.knowledge.delete_item(db, user, item_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Материал не найден")
     return {"ok": True}
 
 

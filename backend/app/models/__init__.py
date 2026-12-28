@@ -8,6 +8,12 @@ from app.models.message import Message
 from app.models.system_setting import SystemSetting
 from app.models.reminder import Reminder, ReminderStatus
 from app.models.task import Task, TaskPriority, TaskStatus
+from app.models.knowledge import (
+    KnowledgeCategory,
+    KnowledgeChunk,
+    KnowledgeItem,
+    KnowledgeKind,
+)
 
 __all__ = [
     "AdminUser",
@@ -27,4 +33,8 @@ __all__ = [
     "Task",
     "TaskPriority",
     "TaskStatus",
+    "KnowledgeCategory",
+    "KnowledgeChunk",
+    "KnowledgeItem",
+    "KnowledgeKind",
 ]

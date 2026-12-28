@@ -11,6 +11,9 @@ const state = {
   goals: [],
   taskView: "all",
   reminders: [],
+  knowledge: [],
+  knowledgeCategory: "",
+  knowledgeSearch: [],
   attachment: null,
   sending: false,
   generatingImage: false,
@@ -35,6 +38,25 @@ const PRIORITY_META = {
   high: { emoji: "🟠", label: "Высокий" },
   urgent: { emoji: "🔴", label: "Срочный" },
 };
+
+const KNOWLEDGE_CATEGORIES = [
+  { value: "work", label: "💼 Работа" },
+  { value: "business", label: "📈 Бизнес" },
+  { value: "learning", label: "🎓 Обучение" },
+  { value: "personal", label: "🏠 Личное" },
+];
+
+function knowledgeCategoryLabel(value) {
+  const found = KNOWLEDGE_CATEGORIES.find((c) => c.value === value);
+  return found ? found.label : value || "";
+}
+
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return n + " Б";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " КБ";
+  return (n / (1024 * 1024)).toFixed(1) + " МБ";
+}
 
 function $(id) {
   return document.getElementById(id);
@@ -1155,6 +1177,313 @@ async function onRemindersListClick(event) {
 }
 
 
+async function loadKnowledge() {
+  const qs = state.knowledgeCategory
+    ? "?category=" + encodeURIComponent(state.knowledgeCategory)
+    : "";
+  const data = await api("/knowledge" + qs);
+  state.knowledge = (data && data.items) || [];
+  renderKnowledge();
+}
+
+function renderKnowledge() {
+  const list = $("kb-list");
+  if (!list) return;
+  list.innerHTML = "";
+  if (!state.knowledge.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.textContent = "База знаний пуста. Добавьте заметку или загрузите документ.";
+    list.appendChild(empty);
+    return;
+  }
+  for (const item of state.knowledge) {
+    const card = document.createElement("div");
+    card.className = "kb-card";
+    card.setAttribute("data-id", item.id);
+    const head = document.createElement("div");
+    head.className = "kb-head";
+    const icon = document.createElement("span");
+    icon.className = "kb-icon";
+    icon.textContent = item.kind === "document" ? "📄" : "📝";
+    const title = document.createElement("div");
+    title.className = "kb-title";
+    title.textContent = item.title || "Без названия";
+    const badge = document.createElement("span");
+    badge.className = "badge kb-badge";
+    badge.textContent = knowledgeCategoryLabel(item.category);
+    head.append(icon, title, badge);
+    card.appendChild(head);
+    if (item.preview) {
+      const preview = document.createElement("div");
+      preview.className = "kb-preview";
+      preview.textContent = item.preview;
+      card.appendChild(preview);
+    }
+    const meta = document.createElement("div");
+    meta.className = "task-meta";
+    const parts = [];
+    if (item.filename) parts.push(item.filename);
+    if (item.size_bytes) parts.push(formatBytes(item.size_bytes));
+    parts.push(fmtDate(item.updated_at || item.created_at));
+    meta.textContent = parts.join(" · ");
+    card.appendChild(meta);
+    const actions = document.createElement("div");
+    actions.className = "task-actions";
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "task-action danger";
+    del.setAttribute("data-action", "delete");
+    del.setAttribute("data-id", item.id);
+    del.textContent = "🗑 Удалить";
+    actions.appendChild(del);
+    card.appendChild(actions);
+    list.appendChild(card);
+  }
+}
+
+function renderKnowledgeSearch() {
+  const list = $("kb-search-results");
+  if (!list) return;
+  list.innerHTML = "";
+  if (!state.knowledgeSearch.length) {
+    const empty = document.createElement("div");
+    empty.className = "muted small";
+    empty.textContent = "Ничего не найдено.";
+    list.appendChild(empty);
+    return;
+  }
+  for (const hit of state.knowledgeSearch) {
+    const item = hit.item || {};
+    const card = document.createElement("div");
+    card.className = "kb-card";
+    const title = document.createElement("div");
+    title.className = "kb-title";
+    title.textContent = item.title || "Без названия";
+    const snippet = document.createElement("div");
+    snippet.className = "kb-preview";
+    snippet.textContent = hit.snippet || "";
+    const meta = document.createElement("div");
+    meta.className = "task-meta";
+    meta.textContent =
+      knowledgeCategoryLabel(item.category) +
+      " · " +
+      fmtDate(item.updated_at || item.created_at);
+    card.append(title, snippet, meta);
+    list.appendChild(card);
+  }
+}
+
+function renderKnowledgeAnswer(data) {
+  const el = $("kb-answer");
+  if (!el) return;
+  el.innerHTML = "";
+  el.classList.remove("hidden");
+  if (!data || !data.ok) {
+    const err = document.createElement("div");
+    err.className = "kb-answer-error";
+    err.textContent = (data && data.error) || "Не удалось получить ответ.";
+    el.appendChild(err);
+    return;
+  }
+  const text = document.createElement("div");
+  text.className = "kb-answer-text";
+  text.textContent = data.answer || "";
+  el.appendChild(text);
+  const sources = data.sources || [];
+  if (sources.length) {
+    const label = document.createElement("div");
+    label.className = "muted small";
+    label.textContent = "Источники:";
+    el.appendChild(label);
+    const list = document.createElement("div");
+    list.className = "kb-sources";
+    for (const s of sources) {
+      const chip = document.createElement("span");
+      chip.className = "kb-source";
+      chip.textContent = "📄 " + (s.title || "Материал");
+      list.appendChild(chip);
+    }
+    el.appendChild(list);
+  }
+}
+
+async function onKnowledgeListClick(event) {
+  const btn = event.target.closest("button[data-action='delete']");
+  if (!btn) return;
+  const id = btn.getAttribute("data-id");
+  if (!id) return;
+  const ok = await confirmDialog("Удалить материал из базы знаний?");
+  if (!ok) return;
+  btn.disabled = true;
+  try {
+    await api("/knowledge/" + encodeURIComponent(id), { method: "DELETE" });
+    toast("Материал удалён");
+    haptic("success");
+    await loadKnowledge();
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    toast((err && err.message) || "Не удалось удалить материал", "error");
+    btn.disabled = false;
+  }
+}
+
+async function onKnowledgeNoteSubmit(event) {
+  event.preventDefault();
+  const titleEl = $("kb-note-title");
+  const contentEl = $("kb-note-content");
+  const categoryEl = $("kb-note-category");
+  const btn = event.target.querySelector('button[type="submit"]');
+  const content = contentEl ? contentEl.value.trim() : "";
+  if (!content) {
+    toast("Введите текст заметки", "error");
+    return;
+  }
+  if (btn) btn.disabled = true;
+  try {
+    await api("/knowledge/notes", {
+      method: "POST",
+      json: {
+        title: titleEl ? titleEl.value.trim() : "",
+        content: content,
+        category: categoryEl ? categoryEl.value : "personal",
+      },
+    });
+    if (titleEl) titleEl.value = "";
+    if (contentEl) contentEl.value = "";
+    toast("Заметка сохранена");
+    haptic("success");
+    await loadKnowledge();
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    toast((err && err.message) || "Не удалось сохранить заметку", "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function onKnowledgeUploadSubmit(event) {
+  event.preventDefault();
+  const input = $("kb-file-input");
+  const status = $("kb-upload-status");
+  const categoryEl = $("kb-upload-category");
+  const btn = event.target.querySelector('button[type="submit"]');
+  const file = input && input.files && input.files[0];
+  if (!file) {
+    toast("Выберите файл", "error");
+    return;
+  }
+  const maxMb = Number(
+    (state.me && state.me.limits && state.me.limits.max_upload_mb) || 20
+  );
+  if (file.size > maxMb * 1024 * 1024) {
+    toast("Файл больше " + maxMb + " МБ", "error");
+    return;
+  }
+  if (btn) btn.disabled = true;
+  if (status) status.textContent = "Загружаю и обрабатываю…";
+  try {
+    const dataUrl = await readFileAsDataURL(file);
+    const comma = dataUrl.indexOf(",");
+    const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+    const data = await api("/knowledge/documents", {
+      method: "POST",
+      json: {
+        filename: file.name,
+        mime_type: file.type || "application/octet-stream",
+        data_base64: base64,
+        category: categoryEl ? categoryEl.value : "personal",
+      },
+    });
+    if (status) status.textContent = "";
+    if (input) input.value = "";
+    toast(
+      data && data.truncated
+        ? "Документ загружен (текст обрезан)"
+        : "Документ добавлен в базу знаний"
+    );
+    haptic("success");
+    await loadKnowledge();
+  } catch (err) {
+    if (status) status.textContent = "";
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    toast((err && err.message) || "Не удалось загрузить документ", "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function onKnowledgeSearchSubmit(event) {
+  event.preventDefault();
+  const input = $("kb-search-input");
+  const q = input ? input.value.trim() : "";
+  if (!q) {
+    state.knowledgeSearch = [];
+    renderKnowledgeSearch();
+    return;
+  }
+  const params = new URLSearchParams({ q: q, limit: "10" });
+  if (state.knowledgeCategory) params.set("category", state.knowledgeCategory);
+  try {
+    const data = await api("/knowledge/search?" + params.toString());
+    state.knowledgeSearch = (data && data.results) || [];
+    renderKnowledgeSearch();
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    toast((err && err.message) || "Ошибка поиска", "error");
+  }
+}
+
+async function onKnowledgeAskSubmit(event) {
+  event.preventDefault();
+  const input = $("kb-ask-input");
+  const btn = event.target.querySelector('button[type="submit"]');
+  const question = input ? input.value.trim() : "";
+  if (!question) {
+    toast("Введите вопрос", "error");
+    return;
+  }
+  if (btn) btn.disabled = true;
+  const answerEl = $("kb-answer");
+  if (answerEl) {
+    answerEl.classList.remove("hidden");
+    answerEl.innerHTML = "";
+    const loading = document.createElement("div");
+    loading.className = "muted small";
+    loading.textContent = "Ищу ответ в ваших материалах…";
+    answerEl.appendChild(loading);
+  }
+  try {
+    const body = { question: question };
+    if (state.knowledgeCategory) body.category = state.knowledgeCategory;
+    const data = await api("/knowledge/ask", { method: "POST", json: body });
+    renderKnowledgeAnswer(data);
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    renderKnowledgeAnswer({
+      ok: false,
+      error: (err && err.message) || "Не удалось получить ответ",
+    });
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function buildKnowledgeCategoryOptions() {
+  for (const id of ["kb-note-category", "kb-upload-category"]) {
+    const sel = $(id);
+    if (!sel) continue;
+    sel.innerHTML = "";
+    for (const c of KNOWLEDGE_CATEGORIES) {
+      const opt = document.createElement("option");
+      opt.value = c.value;
+      opt.textContent = c.label;
+      sel.appendChild(opt);
+    }
+    sel.value = "personal";
+  }
+}
+
 function renderSubscription() {
   const me = state.me;
   if (!me) return;
@@ -1526,6 +1855,7 @@ function switchTab(tab) {
   if (tab === "chat") scrollChat();
   if (tab === "tasks") loadTasks().catch(handleLoadError);
   if (tab === "reminders") loadReminders().catch(handleLoadError);
+  if (tab === "knowledge") loadKnowledge().catch(handleLoadError);
   if (tab === "subscription") loadMe().catch(handleLoadError);
   if (tab === "settings" && !state.settingsDirty) renderSettings();
 }
@@ -1623,6 +1953,32 @@ function bindEvents() {
   const remindersList = $("reminders-list");
   if (remindersList) remindersList.addEventListener("click", onRemindersListClick);
 
+  const kbFilters = $("kb-filters");
+  if (kbFilters) {
+    kbFilters.addEventListener("click", (event) => {
+      const btn = event.target.closest("button[data-category]");
+      if (!btn) return;
+      state.knowledgeCategory = btn.getAttribute("data-category") || "";
+      haptic("light");
+      document.querySelectorAll("#kb-filters .chip").forEach((c) => {
+        const active = c === btn;
+        c.classList.toggle("active", active);
+        c.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+      loadKnowledge().catch(handleLoadError);
+    });
+  }
+  const kbList = $("kb-list");
+  if (kbList) kbList.addEventListener("click", onKnowledgeListClick);
+  const kbNoteForm = $("kb-note-form");
+  if (kbNoteForm) kbNoteForm.addEventListener("submit", onKnowledgeNoteSubmit);
+  const kbUploadForm = $("kb-upload-form");
+  if (kbUploadForm) kbUploadForm.addEventListener("submit", onKnowledgeUploadSubmit);
+  const kbSearchForm = $("kb-search-form");
+  if (kbSearchForm) kbSearchForm.addEventListener("submit", onKnowledgeSearchSubmit);
+  const kbAskForm = $("kb-ask-form");
+  if (kbAskForm) kbAskForm.addEventListener("submit", onKnowledgeAskSubmit);
+
   const plansList = $("plans-list");
   if (plansList) plansList.addEventListener("click", onPlansClick);
 
@@ -1654,6 +2010,7 @@ async function bootstrap() {
     loadHistory().catch(handleLoadError),
     loadTasks().catch(handleLoadError),
     loadReminders().catch(handleLoadError),
+    loadKnowledge().catch(handleLoadError),
   ]);
 }
 
@@ -1710,6 +2067,7 @@ function init() {
   if (app) app.classList.remove("hidden");
 
   buildHourOptions();
+  buildKnowledgeCategoryOptions();
   bindEvents();
   bootstrap();
 }

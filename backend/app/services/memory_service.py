@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.knowledge import KnowledgeChunk, KnowledgeItem
 from app.models.message import Message
 from app.models.reminder import Reminder
 from app.models.subscription import Subscription, SubscriptionStatus
@@ -105,6 +106,16 @@ class MemoryService:
         tasks_deleted = (
             await db.execute(delete(Task).where(Task.user_id == user.id))
         ).rowcount or 0
+        knowledge_chunks_deleted = (
+            await db.execute(
+                delete(KnowledgeChunk).where(KnowledgeChunk.user_id == user.id)
+            )
+        ).rowcount or 0
+        knowledge_items_deleted = (
+            await db.execute(
+                delete(KnowledgeItem).where(KnowledgeItem.user_id == user.id)
+            )
+        ).rowcount or 0
 
         await db.execute(
             update(Subscription)
@@ -137,6 +148,8 @@ class MemoryService:
             "usage_daily_deleted": daily_deleted,
             "reminders_deleted": reminders_deleted,
             "tasks_deleted": tasks_deleted,
+            "knowledge_items_deleted": knowledge_items_deleted,
+            "knowledge_chunks_deleted": knowledge_chunks_deleted,
             "session_unbound": True,
             "subscriptions_cancelled": True,
         }
