@@ -30,15 +30,28 @@ logger = logging.getLogger(__name__)
 # Upper bound for one generated image (matches the chat media limit).
 MAX_GENERATED_IMAGE_BYTES = 20 * 1024 * 1024
 
+DEFAULT_IMAGE_MODEL = "google/gemini-3.1-flash-image"
+DEFAULT_IMAGE_API_URL = "https://openrouter.ai/api/v1/images"
+# Tried after the configured primary when the primary is rejected (400/404)
+# or the provider fails (5xx). Mirrors the OpenClaw mediaModels fallbacks.
+DEFAULT_IMAGE_FALLBACK_MODELS = (
+    "google/gemini-3-pro-image",
+    "google/gemini-nano-banana-3",
+    "openai/gpt-5.4-image-2",
+)
+
 # Signed OpenRouter output URLs live on Google storage (or OpenRouter's own
 # domain). Remote downloads are allowed only for these hosts.
 _REMOTE_OUTPUT_HOSTS = ("storage.googleapis.com",)
 _REMOTE_OUTPUT_SUFFIXES = (".openrouter.ai",)
 
+# HTTP statuses that are worth trying with another model.
+_RETRYABLE_MODEL_STATUSES = frozenset({400, 404, 409, 422, 500, 502, 529})
+
 
 @dataclass
 class GeneratedImage:
-    """One image produced by OpenClaw's ``image_generate`` tool."""
+    """One image produced by the image generator."""
 
     name: str
     mime: str
@@ -99,6 +112,32 @@ def _parse_error(response: httpx.Response) -> str:
     return f"HTTP {response.status_code}"
 
 
+def _normalize_model_id(model: str | None) -> str:
+    """Normalize a configured image model id for the OpenRouter Images API.
+
+    ``IMAGE_MODEL`` is often copied from the OpenClaw config where refs carry
+    the provider prefix (``openrouter/google/...``); the OpenRouter Images API
+    expects the bare catalog slug (``google/...``).
+    """
+    value = (model or "").strip()
+    for prefix in ("openrouter/", "openrouter:"):
+        if value.startswith(prefix):
+            value = value[len(prefix):]
+    return value.strip() or DEFAULT_IMAGE_MODEL
+
+
+def _user_error_for_status(status: int) -> tuple[str, str]:
+    if status == 401:
+        return "Ключ генерации картинок недействителен.", "config_error"
+    if status == 402:
+        return "Недостаточно средств на счёте генерации картинок.", "billing"
+    if status == 403:
+        return "Генерация картинок запрещена для этого ключа.", "forbidden"
+    if status == 429:
+        return "Слишком много запросов на генерацию. Попробуйте позже.", "rate_limit"
+    return "Не удалось сгенерировать картинку. Попробуйте ещё раз позже.", f"http_{status}"
+
+
 class ImageService:
     """Client for OpenRouter's text-to-image Images API."""
 
@@ -120,11 +159,23 @@ class ImageService:
             or s.ocr_api_key
             or s.stt_api_key
             or ""
-        )
+        ).strip()
 
     @property
     def enabled(self) -> bool:
         return bool(self.api_key)
+
+    @property
+    def api_url(self) -> str:
+        return (self._settings.image_api_url or "").strip() or DEFAULT_IMAGE_API_URL
+
+    def candidate_models(self) -> list[str]:
+        primary = _normalize_model_id(self._settings.image_model)
+        models = [primary]
+        for fallback in DEFAULT_IMAGE_FALLBACK_MODELS:
+            if fallback not in models:
+                models.append(fallback)
+        return models
 
     async def generate(self, prompt: str) -> ImageResult:
         """Generate an image from ``prompt``. Never raises."""
@@ -140,25 +191,47 @@ class ImageService:
                 ok=False, error="Пустое описание картинки.", error_code="empty_prompt"
             )
 
-        payload: dict = {
-            "model": self._settings.image_model,
-            "prompt": prompt,
-            "response_format": "b64_json",
-        }
+        last_result: ImageResult | None = None
+        for model in self.candidate_models():
+            result = await self._generate_with_model(model, prompt)
+            if result.ok:
+                return result
+            last_result = result
+            # Account/key failures affect every model: stop immediately.
+            if result.error_code in {
+                "config_error",
+                "billing",
+                "forbidden",
+                "rate_limit",
+                "timeout",
+                "unreachable",
+                "bad_json",
+            }:
+                return result
+        return last_result or ImageResult(
+            ok=False,
+            error="Не удалось сгенерировать картинку. Попробуйте ещё раз позже.",
+            error_code="generation_failed",
+        )
+
+    async def _generate_with_model(
+        self, model: str, prompt: str
+    ) -> ImageResult:
+        payload: dict = {"model": model, "prompt": prompt}
         if self._settings.image_aspect_ratio:
-            payload["aspect_ratio"] = self._settings.image_aspect_ratio
+            payload["aspect_ratio"] = self._settings.image_aspect_ratio.strip()
         if self._settings.image_resolution:
-            payload["resolution"] = self._settings.image_resolution
+            payload["resolution"] = self._settings.image_resolution.strip()
 
         try:
             response = await self._client.post(
-                self._settings.image_api_url,
+                self.api_url,
                 json=payload,
                 headers={"Authorization": f"Bearer {self.api_key}"},
                 follow_redirects=False,
             )
         except httpx.TimeoutException:
-            logger.warning("Image generation request timed out")
+            logger.warning("Image generation request for %s timed out", model)
             return ImageResult(
                 ok=False,
                 error="Генерация картинки заняла слишком много времени.",
@@ -166,7 +239,7 @@ class ImageService:
             )
         except httpx.HTTPError as exc:
             logger.error(
-                "Image service unreachable: %s", exc.__class__.__name__
+                "Image service unreachable (%s): %s", model, exc.__class__.__name__
             )
             return ImageResult(
                 ok=False,
@@ -177,37 +250,31 @@ class ImageService:
         if response.status_code != 200:
             message = _parse_error(response)
             logger.error(
-                "Image API error: status=%s message=%s",
+                "Image API error: model=%s status=%s message=%s",
+                model,
                 response.status_code,
                 message,
             )
-            if response.status_code == 402:
-                return ImageResult(
-                    ok=False,
-                    error="Недостаточно средств на счёте генерации картинок.",
-                    error_code="billing",
+            error_text, error_code = _user_error_for_status(response.status_code)
+            result = ImageResult(ok=False, error=error_text, error_code=error_code)
+            if response.status_code in _RETRYABLE_MODEL_STATUSES:
+                # Let generate() try the next candidate model and keep this
+                # failure as the final answer if all models fail.
+                logger.info(
+                    "Image model %s failed with HTTP %s; trying fallback models",
+                    model,
+                    response.status_code,
                 )
-            if response.status_code == 401:
-                return ImageResult(
-                    ok=False,
-                    error="Ключ генерации картинок недействителен.",
-                    error_code="config_error",
-                )
-            if response.status_code == 429:
-                return ImageResult(
-                    ok=False,
-                    error="Слишком много запросов на генерацию. Попробуйте позже.",
-                    error_code="rate_limit",
-                )
-            return ImageResult(
-                ok=False,
-                error="Не удалось сгенерировать картинку. Попробуйте ещё раз позже.",
-                error_code=f"http_{response.status_code}",
-            )
+            return result
 
         try:
             data = response.json()
         except ValueError:
+            logger.warning(
+                "Image API returned non-JSON for model %s: %s",
+                model,
+                response.text[:300],
+            )
             return ImageResult(
                 ok=False,
                 error="Не удалось сгенерировать картинку. Попробуйте ещё раз позже.",
@@ -216,7 +283,11 @@ class ImageService:
 
         items = data.get("data") if isinstance(data, dict) else None
         if not isinstance(items, list) or not items:
-            logger.warning("Image API returned no outputs: %s", str(data)[:500])
+            logger.warning(
+                "Image API returned no outputs for model %s: %s",
+                model,
+                str(data)[:500],
+            )
             return ImageResult(
                 ok=False,
                 error="Не удалось сгенерировать картинку. Попробуйте ещё раз позже.",
@@ -236,7 +307,11 @@ class ImageService:
                 GeneratedImage(name=final_name, mime=final_mime, data=data_bytes)
             )
         if not images:
-            logger.warning("Image API outputs could not be decoded")
+            logger.warning(
+                "Image API outputs could not be decoded for model %s: %s",
+                model,
+                str(data)[:300],
+            )
             return ImageResult(
                 ok=False,
                 error="Не удалось сгенерировать картинку. Попробуйте ещё раз позже.",

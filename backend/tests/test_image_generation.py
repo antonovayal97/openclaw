@@ -30,6 +30,11 @@ def _settings(tmp_path: Path):
             "openclaw_state_dir": str(tmp_path / "state"),
             "openclaw_config_path": str(tmp_path / "state" / "openclaw.json"),
             "openclaw_workspace_dir": str(tmp_path / "state" / "workspace"),
+            "image_api_key": "",
+            "video_api_key": "",
+            "ocr_api_key": "",
+            "stt_api_key": "",
+            "image_model": "google/gemini-3.1-flash-image",
         }
     )
 
@@ -204,7 +209,79 @@ async def test_image_service_generates_from_b64(tmp_path):
     assert image.to_data_url().startswith("data:image/png;base64,")
     assert captured["auth"] == "Bearer sk-or-test-key"
     assert captured["body"]["prompt"] == "кот на Луне"
-    assert captured["body"]["response_format"] == "b64_json"
+    assert captured["body"]["model"] == "google/gemini-3.1-flash-image"
+    assert "response_format" not in captured["body"]
+    await service.aclose()
+
+
+async def test_image_service_normalizes_provider_prefix(tmp_path):
+    settings = _settings(tmp_path).model_copy(
+        update={
+            "image_api_key": "sk-or-test-key",
+            "image_model": "openrouter/google/gemini-3-pro-image",
+        }
+    )
+    service = ImageService(settings)
+    await service.aclose()
+    assert service.candidate_models()[0] == "google/gemini-3-pro-image"
+
+
+async def test_image_service_retries_next_model_on_400(tmp_path):
+    settings = _settings(tmp_path).model_copy(
+        update={"image_api_key": "sk-or-test-key"}
+    )
+    seen_models = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        seen_models.append(body["model"])
+        if body["model"] == "google/gemini-3.1-flash-image":
+            return httpx.Response(
+                400, json={"error": {"message": "model not supported"}}
+            )
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "b64_json": base64.b64encode(PNG_BYTES).decode(),
+                        "media_type": "image/png",
+                    }
+                ]
+            },
+        )
+
+    service = ImageService(settings)
+    await service.aclose()
+    service._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    result = await service.generate("кот")
+
+    assert result.ok
+    assert seen_models == [
+        "google/gemini-3.1-flash-image",
+        "google/gemini-3-pro-image",
+    ]
+    await service.aclose()
+
+
+async def test_image_service_stops_on_billing_error(tmp_path):
+    settings = _settings(tmp_path).model_copy(
+        update={"image_api_key": "sk-or-test-key"}
+    )
+    calls = {"count": 0}
+
+    def handler(request):
+        calls["count"] += 1
+        return httpx.Response(402, json={"error": {"message": "no credits"}})
+
+    service = ImageService(settings)
+    await service.aclose()
+    service._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    result = await service.generate("кот")
+
+    assert not result.ok
+    assert result.error_code == "billing"
+    assert calls["count"] == 1
     await service.aclose()
 
 
