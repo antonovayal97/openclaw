@@ -265,6 +265,7 @@ OCR_MODEL=openai/gpt-4o-mini
 # above; set VIDEO_API_KEY= (empty) to disable video generation.
 VIDEO_API_KEY=${OPENROUTER_API_KEY}
 VIDEO_MODEL=heygen/heygen-video-1
+VIDEO_MIN_DURATION=5
 VIDEO_MAX_DURATION=10
 
 SECRET_KEY=${SECRET_KEY}
@@ -405,10 +406,10 @@ if [[ ! -f "$OPENCLAW_CONFIG" ]]; then
       \"model\": { \"primary\": \"openrouter/openai/gpt-5.6\" },
       \"mediaModels\": {
         \"image\": {
-          \"primary\": \"openrouter/google/gemini-3.1-flash-image-preview\",
+          \"primary\": \"openrouter/google/gemini-3.1-flash-image\",
           \"timeoutMs\": 180000,
           \"fallbacks\": [
-            \"openrouter/google/gemini-3.1-flash-image\",
+            \"openrouter/google/gemini-3-pro-image\",
             \"openrouter/openai/gpt-5.4-image-2\"
           ]
         }
@@ -435,11 +436,18 @@ if [[ -f "$OPENCLAW_CONFIG" ]] && ! grep -q "mediaModels" "$OPENCLAW_CONFIG"; th
   warn "not see the image_generate tool and cannot create images. Add to it (JSON5):"
   cat <<'JSON'
   "agents": { "defaults": { "mediaModels": { "image": {
-    "primary": "openrouter/google/gemini-3.1-flash-image-preview",
+    "primary": "openrouter/google/gemini-3.1-flash-image",
     "timeoutMs": 180000,
-    "fallbacks": ["openrouter/google/gemini-3.1-flash-image", "openrouter/openai/gpt-5.4-image-2"]
+    "fallbacks": ["openrouter/google/gemini-3-pro-image", "openrouter/openai/gpt-5.4-image-2"]
   } } } }
 JSON
+fi
+
+# The preview image model was retired by OpenRouter (404). Warn on configs
+# created by older releases so image generation does not fail silently.
+if [[ -f "$OPENCLAW_CONFIG" ]] && grep -q "gemini-3.1-flash-image-preview" "$OPENCLAW_CONFIG"; then
+  warn "openclaw.json uses the retired image model gemini-3.1-flash-image-preview (OpenRouter 404)."
+  warn "Replace it with openrouter/google/gemini-3.1-flash-image or run scripts/fix-image-gen.sh."
 fi
 
 # Agent workspace seed files (openclaw/AGENTS.md — the delivery contract:

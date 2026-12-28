@@ -101,8 +101,9 @@ class Settings(BaseSettings):
     # Allowed clip length range (seconds). Requests outside it are rejected and
     # the default duration is clamped into it, so a misconfigured
     # VIDEO_DURATION cannot produce unexpectedly short or long (and expensive)
-    # videos.
-    video_min_duration: int = 3
+    # videos. heygen/heygen-video-1 supports durations 5-30 s, so the minimum
+    # must stay at 5 or the API rejects the request with HTTP 400.
+    video_min_duration: int = 5
     video_max_duration: int = 10
     # Per-request HTTP timeout (submit/poll/download).
     video_timeout_seconds: float = 120.0

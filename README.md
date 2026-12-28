@@ -179,8 +179,8 @@ sudo ./manage.sh uninstall           # удаление (требует UNINSTAL
 | `VIDEO_MODEL` | Модель генерации видео (по умолчанию `heygen/heygen-video-1`) |
 | `VIDEO_RESOLUTION` | Разрешение по умолчанию (`480p`, `768p`, `1080p`, `2K`; по умолчанию `768p`) |
 | `VIDEO_ASPECT_RATIO` | Соотношение сторон по умолчанию (по умолчанию `16:9`) |
-| `VIDEO_DURATION` | Длительность по умолчанию в секундах (3–10; по умолчанию 5) |
-| `VIDEO_MIN_DURATION` | Минимальная длительность видео в секундах (по умолчанию 3); запросы короче отклоняются |
+| `VIDEO_DURATION` | Длительность по умолчанию в секундах (5–10; по умолчанию 5) |
+| `VIDEO_MIN_DURATION` | Минимальная длительность видео в секундах (по умолчанию 5; модель `heygen/heygen-video-1` поддерживает 5–30 с); запросы короче отклоняются |
 | `VIDEO_MAX_DURATION` | Максимальная длительность видео в секундах (по умолчанию 10); запросы длиннее отклоняются, дефолт ограничивается этим значением |
 | `VIDEO_MAX_POLL_SECONDS` | Максимальное время ожидания генерации (по умолчанию 900) |
 | `BOT_RATE_LIMIT_PER_MINUTE` | Rate limit чата на пользователя |
@@ -540,7 +540,9 @@ clawsaas/
    Генерация изображений идёт через встроенный инструмент агента `image_generate`
    по OpenRouter (тот же ключ): настраивается `agents.defaults.mediaModels.image`
    (установщик выставляет его при новой установке; на существующих деплоях блок
-   нужно добавить вручную — установщик предупредит, если его нет). Каждая
+   нужно добавить вручную — установщик предупредит, если его нет; `scripts/fix-image-gen.sh`
+   также заменяет отозванную модель `gemini-3.1-flash-image-preview` на актуальную
+   `gemini-3.1-flash-image`). Каждая
    генерация — платный запрос к OpenRouter; доступность провайдера проверяется
    `sudo -u clawsaas openclaw infer image providers`. Доставка сгенерированного
    файла идёт по ссылке в ответе агента (`MEDIA:file://…`): помимо `AGENTS.md`
@@ -583,7 +585,8 @@ clawsaas/
 | Бот не отвечает | `sudo ./manage.sh logs bot`; проверьте `TELEGRAM_BOT_TOKEN` |
 | Напоминания/дайджесты не приходят | `sudo ./manage.sh logs bot`: проверьте `SCHEDULER_ENABLED=true` и тик планировщика; настройки часового пояса и дайджеста в Mini App у пользователя; миграцию `0006_expired_notified` (`alembic current`) |
 | Сгенерированная картинка/файл не пришёл | `sudo ./manage.sh logs bot`: ищите `Skipping agent file reference` или `workspace ... is not present`; проверьте, что state dir OpenClaw смонтирован в контейнер бота (`OPENCLAW_STATE_DIR` в `.env` + volume в `docker-compose.yml`; workspace лежит внутри него), что агент сохранил файл туда и дал на него ссылку в ответе (`MEDIA:file://...`), и что `AGENTS.md` лежит в workspace агента — установщик копирует его из `openclaw/`, без него агент не знает контракт доставки |
-| Агент пишет «Готово — картинка …», а вложения нет | Быстрый фикс: `sudo ./scripts/fix-image-gen.sh` — сеет новый `AGENTS.md` в workspace агента, добавляет `mediaModels.image` в `openclaw.json` (с бэкапами) и перезапускает gateway. Требует свежий код на сервере (скрипт сам проверяет и скажет). Проверка: `sudo -u clawsaas bash -lc 'export PATH="$HOME/.npm-global/bin:$PATH"; openclaw infer image providers'` — openrouter должен быть configured; healthcheck (`./manage.sh status`) предупреждает, если что-то из этого отсутствует |
+| Агент пишет «Готово — картинка …», а вложения нет | Быстрый фикс: `sudo ./scripts/fix-image-gen.sh` — сеет новый `AGENTS.md` в workspace агента, добавляет/исправляет `mediaModels.image` в `openclaw.json` (с бэкапами) и перезапускает gateway. Требует свежий код на сервере (скрипт сам проверяет и скажет). Проверка: `sudo -u clawsaas bash -lc 'export PATH="$HOME/.npm-global/bin:$PATH"; openclaw infer image providers'` — openrouter должен быть configured; healthcheck (`./manage.sh status`) предупреждает, если что-то из этого отсутствует |
+| Видео не генерируется | Проверьте `VIDEO_API_KEY` и баланс OpenRouter; `VIDEO_MIN_DURATION` должен быть не меньше 5 (`heygen/heygen-video-1` поддерживает 5–30 с, иначе OpenRouter вернёт 400); `sudo ./manage.sh logs bot` |
 | `openclaw gateway` не поднят | `sudo -u clawsaas openclaw gateway status`; `openclaw doctor` |
 | 503 `agent_database_starting` | Нормально сразу после старта Gateway; ретраит автоматически |
 | `/api/health` degraded | `sudo ./manage.sh status`; смотрите checks |

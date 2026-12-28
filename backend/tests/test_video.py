@@ -384,6 +384,19 @@ async def test_duration_below_min_is_rejected():
     assert "requests" not in captured
 
 
+async def test_default_min_duration_matches_heygen_model():
+    # heygen/heygen-video-1 supports durations 5-30; a 4 s request would be
+    # rejected by OpenRouter with HTTP 400.
+    captured: dict = {}
+    service = await _service(_completed_handler(captured))
+    result = await service.generate("prompt", duration=4)
+
+    assert not result.ok
+    assert result.error_code == "invalid_duration"
+    assert "5" in result.error
+    assert "requests" not in captured
+
+
 async def test_default_duration_is_clamped_to_min():
     captured: dict = {}
     service = await _service(

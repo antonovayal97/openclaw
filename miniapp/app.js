@@ -261,7 +261,7 @@ function videoDurationBounds() {
   const limits = (state.me && state.me.limits) || {};
   let min = Number(limits.video_min_duration);
   let max = Number(limits.video_max_duration);
-  if (!Number.isFinite(min) || min < 1) min = 3;
+  if (!Number.isFinite(min) || min < 1) min = 5;
   if (!Number.isFinite(max) || max < min) max = Math.max(min, 10);
   let def = Number(limits.video_default_duration);
   if (!Number.isFinite(def) || def < min || def > max) {

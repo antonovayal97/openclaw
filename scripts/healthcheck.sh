@@ -77,6 +77,9 @@ if sudo -u clawsaas bash -lc 'grep -q mediaModels "$HOME/.openclaw/openclaw.json
 else
   printf '  [WARN] openclaw.json lacks mediaModels.image — run scripts/fix-image-gen.sh\n'
 fi
+if sudo -u clawsaas bash -lc 'grep -q "gemini-3.1-flash-image-preview" "$HOME/.openclaw/openclaw.json"' 2>/dev/null; then
+  printf '  [WARN] openclaw.json uses retired image model gemini-3.1-flash-image-preview (OpenRouter 404) — run scripts/fix-image-gen.sh\n'
+fi
 
 # HTTPS (only meaningful once a certificate exists)
 if [[ -f /etc/letsencrypt/live/*/fullchain.pem ]] 2>/dev/null || compgen -G '/etc/letsencrypt/live/*/fullchain.pem' >/dev/null; then

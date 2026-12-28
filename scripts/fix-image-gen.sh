@@ -99,10 +99,10 @@ new = '''"agents": {
       "model": { "primary": "openrouter/openai/gpt-5.6" },
       "mediaModels": {
         "image": {
-          "primary": "openrouter/google/gemini-3.1-flash-image-preview",
+          "primary": "openrouter/google/gemini-3.1-flash-image",
           "timeoutMs": 180000,
           "fallbacks": [
-            "openrouter/google/gemini-3.1-flash-image",
+            "openrouter/google/gemini-3-pro-image",
             "openrouter/openai/gpt-5.4-image-2"
           ]
         }
@@ -119,15 +119,36 @@ PYEOF
     cat <<'JSON'
       "mediaModels": {
         "image": {
-          "primary": "openrouter/google/gemini-3.1-flash-image-preview",
+          "primary": "openrouter/google/gemini-3.1-flash-image",
           "timeoutMs": 180000,
-          "fallbacks": ["openrouter/google/gemini-3.1-flash-image", "openrouter/openai/gpt-5.4-image-2"]
+          "fallbacks": ["openrouter/google/gemini-3-pro-image", "openrouter/openai/gpt-5.4-image-2"]
         }
       }
 JSON
   else
     log "openclaw.json patched with mediaModels.image (backup kept)."
   fi
+fi
+
+# 2b. Repair the retired preview model id in existing configs ---------------
+# OpenRouter removed google/gemini-3.1-flash-image-preview (404), so a config
+# created by an older release keeps failing image generation. Replace it with
+# the current model id; the fallback list is left intact.
+if grep -q "gemini-3.1-flash-image-preview" "$OPENCLAW_CONFIG"; then
+  cp "$OPENCLAW_CONFIG" "$OPENCLAW_CONFIG.bak.$(date +%s)"
+  python3 - "$OPENCLAW_CONFIG" <<'PYEOF'
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+text = text.replace(
+    "openrouter/google/gemini-3.1-flash-image-preview",
+    "openrouter/google/gemini-3.1-flash-image",
+)
+path.write_text(text, encoding="utf-8")
+PYEOF
+  log "Replaced retired image model gemini-3.1-flash-image-preview with gemini-3.1-flash-image (backup kept)."
 fi
 
 # 3. Gateway restart ---------------------------------------------------------
