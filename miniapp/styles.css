@@ -552,6 +552,7 @@ h2 {
 
 .chips {
   display: flex;
+  flex: 0 0 auto;
   gap: 4px;
   padding: 4px;
   background: var(--secondary-bg);
