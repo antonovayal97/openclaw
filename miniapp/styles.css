@@ -288,6 +288,33 @@ h2 {
 .msg-system.msg-error .bubble { color: var(--destructive); }
 
 .msg-text { white-space: pre-wrap; }
+.msg-text a { color: var(--link); text-decoration: underline; word-break: break-word; }
+.msg-text b, .msg-text strong { font-weight: 700; }
+.msg-text i, .msg-text em { font-style: italic; }
+.msg-text s { text-decoration: line-through; }
+.msg-text code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em;
+  background: var(--surface-2);
+  padding: 1px 4px;
+  border-radius: 5px;
+}
+.msg-text pre {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  overflow-x: auto;
+  white-space: pre;
+}
+.msg-text pre code { background: transparent; padding: 0; font-size: 0.9em; }
+.msg-text blockquote {
+  margin: 6px 0;
+  padding: 2px 0 2px 10px;
+  border-left: 3px solid var(--border);
+  color: var(--hint);
+}
+.msg-text hr { border: none; border-top: 1px solid var(--border); margin: 8px 0; }
 .bubble > * + * { margin-top: 8px; }
 
 .msg-img {

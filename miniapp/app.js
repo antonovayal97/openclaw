@@ -328,6 +328,7 @@ function renderHistory() {
     appendMsg({
       role: m.role === "user" ? "user" : "assistant",
       text: m.content || "",
+      html: m.content_html || "",
       images: m.images || [],
       files: m.files || [],
       video: m.video || null,
@@ -341,6 +342,7 @@ function appendMsg(opts) {
   const o = opts || {};
   const role = o.role || "assistant";
   const text = o.text || "";
+  const html = o.html || "";
   const images = o.images || [];
   const files = o.files || [];
   const video = o.video || null;
@@ -360,10 +362,26 @@ function appendMsg(opts) {
   const bubble = document.createElement("div");
   bubble.className = "bubble";
 
-  if (text) {
+  if (text || html) {
     const t = document.createElement("div");
     t.className = "msg-text";
-    t.textContent = text;
+    if (role === "assistant" && html) {
+      t.innerHTML = html;
+      for (const link of t.querySelectorAll("a[href]")) {
+        link.setAttribute("target", "_blank");
+        link.setAttribute("rel", "noopener noreferrer");
+        link.addEventListener("click", (event) => {
+          const url = link.getAttribute("href") || "";
+          if (!/^https?:\/\//i.test(url)) return;
+          if (state.tg && typeof state.tg.openLink === "function") {
+            event.preventDefault();
+            state.tg.openLink(url);
+          }
+        });
+      }
+    } else {
+      t.textContent = text;
+    }
     bubble.appendChild(t);
   }
 
@@ -642,6 +660,7 @@ async function handleChatResult(data) {
     appendMsg({
       role: "assistant",
       text: data.reply || "",
+      html: data.reply_html || "",
       images: data.images || [],
       files: data.files || [],
     });

@@ -1,10 +1,9 @@
-"""Markdown → Telegram HTML formatting for agent replies.
+"""Markdown → HTML formatting for agent replies.
 
-The bot sends messages with ``parse_mode=HTML``. Agent replies are Markdown
-(``**bold**``, ``[label](url)``, headings, code fences), so sending them raw
-shows literal asterisks and unclickable links. This module converts the
-supported Markdown subset into Telegram-safe HTML and splits long messages
-without breaking tags.
+Agent replies are Markdown (``**bold**``, ``[label](url)``, headings, code
+fences). Telegram sends messages with ``parse_mode=HTML`` and the Mini App
+renders HTML, so this module converts the supported Markdown subset into
+safe HTML and splits long Telegram messages without breaking tags.
 """
 
 from __future__ import annotations
@@ -131,8 +130,8 @@ def _format_inline(text: str, *, allow_links: bool = True) -> str:
     return _restore_placeholders(text, placeholders)
 
 
-def markdown_to_telegram_html(text: str) -> str:
-    """Convert the agent's Markdown reply to Telegram HTML."""
+def markdown_to_html(text: str) -> str:
+    """Convert the agent's Markdown reply to safe HTML."""
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     out: list[str] = []
     i = 0
@@ -215,10 +214,10 @@ def _hard_cut(text: str, available: int) -> int:
     return max(1, cut)
 
 
-def split_telegram_html(
+def split_html_message(
     text: str, limit: int = MAX_MESSAGE_LENGTH
 ) -> list[str]:
-    """Split Telegram HTML into chunks without cutting tags in half.
+    """Split HTML into Telegram-sized chunks without cutting tags in half.
 
     Open tags are closed at the end of a chunk and reopened at the start of
     the next one, so every chunk is valid HTML on its own.

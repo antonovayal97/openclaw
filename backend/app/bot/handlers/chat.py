@@ -53,9 +53,9 @@ from app.utils.task_text import (
     parse_priority_prefix,
     strip_task_trigger,
 )
-from app.utils.telegram_format import (
-    markdown_to_telegram_html,
-    split_telegram_html,
+from app.utils.markdown_format import (
+    markdown_to_html,
+    split_html_message,
 )
 from app.utils.text import split_message
 from app.utils.timeparse import (
@@ -874,8 +874,8 @@ async def _process(
             display_text = _strip_gateway_media(display_text)
             display_text = _redact_internal_names(display_text)
             if display_text:
-                formatted = markdown_to_telegram_html(display_text)
-                for part in split_telegram_html(formatted):
+                formatted = markdown_to_html(display_text)
+                for part in split_html_message(formatted):
                     await message.answer(part)
             elif (
                 not created_reminders

@@ -37,6 +37,7 @@ from app.services.knowledge_service import (
     normalize_category,
 )
 from app.services.video_service import duration_bounds
+from app.utils.markdown_format import markdown_to_html
 from app.utils.recurrence import normalize_recurrence
 from app.utils.timeparse import as_utc, get_timezone, is_valid_timezone
 from app.utils.timezones import timezone_catalog
@@ -263,6 +264,11 @@ async def get_history(
                 "id": str(m.id),
                 "role": m.role,
                 "content": m.content,
+                "content_html": (
+                    markdown_to_html(m.content or "")
+                    if m.role == "assistant"
+                    else None
+                ),
                 "images": m.images or [],
                 "files": m.files or [],
                 "video": m.video,
@@ -363,6 +369,7 @@ async def chat(
     return {
         "ok": reply.ok,
         "reply": reply.text,
+        "reply_html": markdown_to_html(reply.text or "") if reply.ok else None,
         "images": reply.images,
         "files": [
             {
