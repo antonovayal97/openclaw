@@ -2000,6 +2000,32 @@ async function bootstrap() {
   ]);
 }
 
+function applySafeArea(tg) {
+  if (!tg) return;
+  const root = document.documentElement;
+  const safe = tg.safeAreaInset || {};
+  const content = tg.contentSafeAreaInset || {};
+  const set = (name, value) => {
+    if (typeof value === "number" && Number.isFinite(value)) {
+      root.style.setProperty(name, `${Math.max(0, value)}px`);
+    }
+  };
+  set("--tg-safe-area-inset-top", safe.top);
+  set("--tg-safe-area-inset-bottom", safe.bottom);
+  set("--tg-safe-area-inset-left", safe.left);
+  set("--tg-safe-area-inset-right", safe.right);
+  set("--tg-content-safe-area-inset-top", content.top);
+  set("--tg-content-safe-area-inset-bottom", content.bottom);
+  set("--tg-content-safe-area-inset-left", content.left);
+  set("--tg-content-safe-area-inset-right", content.right);
+}
+
+function applyFullscreenState(tg) {
+  const fullscreen = Boolean(tg && tg.isFullscreen);
+  document.documentElement.classList.toggle("tg-fullscreen", fullscreen);
+  applySafeArea(tg);
+}
+
 function applyTheme(tg) {
   if (!tg) return;
   const tp = tg.themeParams || {};
@@ -2031,13 +2057,36 @@ function init() {
   try {
     tg.ready();
     tg.expand();
+    if (typeof tg.requestFullscreen === "function" && !tg.isFullscreen) {
+      try {
+        tg.requestFullscreen();
+      } catch (err) {
+        /* ignore Telegram API errors */
+      }
+    }
     if (typeof tg.disableVerticalSwipes === "function") tg.disableVerticalSwipes();
+    applySafeArea(tg);
     applyTheme(tg);
     if (typeof tg.onEvent === "function") {
       tg.onEvent("themeChanged", () => applyTheme(tg));
       tg.onEvent("viewportChanged", () => {
         if (state.activeTab === "chat") setTimeout(scrollChat, 60);
       });
+      tg.onEvent("fullscreenChanged", () => {
+        applyFullscreenState(tg);
+        applyTheme(tg);
+        if (state.activeTab === "chat") setTimeout(scrollChat, 60);
+      });
+      tg.onEvent("fullscreenFailed", () => {
+        applyFullscreenState(tg);
+        try {
+          tg.expand();
+        } catch (err) {
+          /* ignore Telegram API errors */
+        }
+      });
+      tg.onEvent("safeAreaChanged", () => applySafeArea(tg));
+      tg.onEvent("contentSafeAreaChanged", () => applySafeArea(tg));
     }
     if (tg.BackButton && typeof tg.BackButton.onClick === "function") {
       tg.BackButton.onClick(() => {
