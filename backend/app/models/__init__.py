@@ -4,6 +4,7 @@ from app.models.user import AdminUser, User
 from app.models.subscription import Plan, Subscription, SubscriptionStatus
 from app.models.usage import UsageDaily, UsageRecord
 from app.models.payment import Payment, PaymentStatus, WebhookEvent
+from app.models.chat import Chat
 from app.models.message import Message
 from app.models.system_setting import SystemSetting
 from app.models.reminder import Reminder, ReminderStatus
@@ -26,6 +27,7 @@ __all__ = [
     "Payment",
     "PaymentStatus",
     "WebhookEvent",
+    "Chat",
     "Message",
     "SystemSetting",
     "Reminder",

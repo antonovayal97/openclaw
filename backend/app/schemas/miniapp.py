@@ -7,12 +7,21 @@ from pydantic import BaseModel, Field
 
 class ChatRequest(BaseModel):
     text: str = ""
+    chat_id: str | None = None
     images: list[str] = Field(default_factory=list)
     audio_base64: str | None = None
     audio_mime: str | None = None
     document_base64: str | None = None
     document_name: str | None = None
     document_mime: str | None = None
+
+
+class ChatCreateRequest(BaseModel):
+    title: str | None = None
+
+
+class ChatUpdateRequest(BaseModel):
+    title: str
 
 
 class TaskCreateRequest(BaseModel):
@@ -44,6 +53,7 @@ class SettingsUpdateRequest(BaseModel):
 
 class VideoRequest(BaseModel):
     prompt: str
+    chat_id: str | None = None
     image: str | None = None
     duration: int | None = None
 

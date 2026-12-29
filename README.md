@@ -271,6 +271,12 @@ Secure), CSRF double-submit, rate limit логина.
   STT — текст расшифровки показывается пользователю перед ответом AI). Текст
   из PDF/DOCX/XLSX/PPTX извлекается на стороне backend и передаётся агенту;
   сканы PDF без текстового слоя распознаются через OCR (vision-модель).
+- Несколько чатов: кнопка «Чаты» открывает список диалогов; можно создать
+  новый чат, переключиться, переименовать или удалить его. У каждого чата
+  своя история сообщений и отдельная сессия OpenClaw (свой контекст агента);
+  агент и workspace остаются персональными для пользователя. Название чата
+  автоматически берётся из первого сообщения, пока пользователь не
+  переименует его вручную.
 - Задачи (создание, цели, приоритеты, сроки, планы на день/неделю).
 - Напоминания (создание, список, отмена).
 - Подписка и оплата, использование (usage), настройки (язык, часовой пояс,
@@ -540,14 +546,14 @@ clawsaas/
 │   │   ├── services/           # openclaw, stt, ocr, document, knowledge, usage,
 │   │   │                       # memory, subscription, payment, reminder, task,
 │   │   │                       # digest, scheduler
-│   │   ├── models/             # user, subscription, usage, payment, message,
-│   │   │                       # system_setting, reminder, task, knowledge
+│   │   ├── models/             # user, subscription, usage, payment, chat,
+│   │   │                       # message, system_setting, reminder, task, knowledge
 │   │   ├── schemas/
 │   │   ├── middleware/         # ServicesMiddleware
 │   │   ├── security/           # password (argon2), tokens, csrf
 │   │   └── utils/              # text, timeparse, recurrence, reminder_text, task_text
-│   ├── migrations/             # alembic: 0001..0010
-│   └── tests/                  # pytest: тесты backend (включая test_tasks.py, test_knowledge.py)
+│   ├── migrations/             # alembic: 0001..0011
+│   └── tests/                  # pytest: тесты backend (включая test_tasks.py, test_knowledge.py, test_chats.py)
 ├── admin/                      # SPA админ-панели
 ├── nginx/                      # nginx.conf + conf.d шаблон сайта
 ├── scripts/                    # backup.sh, restore.sh, healthcheck.sh, fix-image-gen.sh

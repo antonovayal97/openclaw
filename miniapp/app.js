@@ -7,6 +7,9 @@ const state = {
   tg: null,
   me: null,
   history: [],
+  chats: [],
+  currentChatId: null,
+  renamingChatId: null,
   tasks: [],
   goals: [],
   taskView: "all",
@@ -305,10 +308,235 @@ function renderChatTools() {
   renderVideoDurations(false);
 }
 
+function currentChat() {
+  return state.chats.find((c) => c.id === state.currentChatId) || null;
+}
+
+function renderCurrentChatTitle() {
+  const el = $("current-chat-title");
+  if (!el) return;
+  const chat = currentChat();
+  el.textContent = chat ? chat.title : "";
+  el.title = chat ? chat.title : "";
+}
+
+async function loadChats() {
+  const data = await api("/chats");
+  state.chats = (data && data.chats) || [];
+  if (!state.chats.length) {
+    const created = await api("/chats", { method: "POST", json: {} });
+    if (created && created.chat) state.chats = [created.chat];
+  }
+  if (
+    !state.currentChatId ||
+    !state.chats.some((c) => c.id === state.currentChatId)
+  ) {
+    state.currentChatId = state.chats.length ? state.chats[0].id : null;
+  }
+  renderChats();
+  renderCurrentChatTitle();
+}
+
+function renderChats() {
+  const list = $("chats-list");
+  if (!list) return;
+  list.innerHTML = "";
+  if (!state.chats.length) {
+    const empty = document.createElement("div");
+    empty.className = "chats-empty";
+    empty.textContent = "Чатов пока нет";
+    list.appendChild(empty);
+    return;
+  }
+  for (const chat of state.chats) {
+    const item = document.createElement("div");
+    item.className =
+      "chat-item" + (chat.id === state.currentChatId ? " active" : "");
+    item.setAttribute("data-chat-id", chat.id);
+
+    const main = document.createElement("button");
+    main.type = "button";
+    main.className = "chat-item-main";
+    const title = document.createElement("span");
+    title.className = "chat-item-title";
+    title.textContent = chat.title || "Новый чат";
+    const date = document.createElement("span");
+    date.className = "chat-item-date";
+    date.textContent = fmtDate(chat.updated_at || chat.created_at);
+    main.appendChild(title);
+    main.appendChild(date);
+    main.addEventListener("click", () => switchChat(chat.id));
+
+    const actions = document.createElement("div");
+    actions.className = "chat-item-actions";
+    const renameBtn = document.createElement("button");
+    renameBtn.type = "button";
+    renameBtn.className = "chat-item-btn";
+    renameBtn.setAttribute("aria-label", "Переименовать чат");
+    renameBtn.textContent = "✏️";
+    renameBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      openRenameChatModal(chat.id);
+    });
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "chat-item-btn";
+    deleteBtn.setAttribute("aria-label", "Удалить чат");
+    deleteBtn.textContent = "🗑";
+    deleteBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      deleteChat(chat.id);
+    });
+    actions.appendChild(renameBtn);
+    actions.appendChild(deleteBtn);
+
+    item.appendChild(main);
+    item.appendChild(actions);
+    list.appendChild(item);
+  }
+}
+
+function openChatsModal() {
+  renderChats();
+  const modal = $("chats-modal");
+  if (modal) modal.classList.remove("hidden");
+  haptic("light");
+}
+
+function closeChatsModal() {
+  const modal = $("chats-modal");
+  if (modal) modal.classList.add("hidden");
+}
+
+async function createChat() {
+  const btn = $("chat-new");
+  if (btn) btn.disabled = true;
+  try {
+    const data = await api("/chats", { method: "POST", json: {} });
+    if (data && data.chat) {
+      state.chats.unshift(data.chat);
+      state.currentChatId = data.chat.id;
+      renderChats();
+      renderCurrentChatTitle();
+      closeChatsModal();
+      await loadHistory();
+      toast("Новый чат создан");
+      const input = $("chat-input");
+      if (input) setTimeout(() => input.focus(), 100);
+    }
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    toast((err && err.message) || "Не удалось создать чат", "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function switchChat(chatId) {
+  if (!chatId) return;
+  if (chatId === state.currentChatId) {
+    closeChatsModal();
+    return;
+  }
+  state.currentChatId = chatId;
+  renderChats();
+  renderCurrentChatTitle();
+  closeChatsModal();
+  haptic("light");
+  try {
+    await loadHistory();
+  } catch (err) {
+    handleLoadError(err);
+  }
+}
+
+function openRenameChatModal(chatId) {
+  const chat = state.chats.find((c) => c.id === chatId);
+  if (!chat) return;
+  state.renamingChatId = chatId;
+  const input = $("chat-rename-input");
+  if (input) input.value = chat.title || "";
+  const modal = $("chat-rename-modal");
+  if (modal) modal.classList.remove("hidden");
+  if (input) setTimeout(() => input.focus(), 100);
+}
+
+function closeRenameChatModal() {
+  state.renamingChatId = null;
+  const modal = $("chat-rename-modal");
+  if (modal) modal.classList.add("hidden");
+}
+
+async function submitRenameChat(event) {
+  event.preventDefault();
+  const chatId = state.renamingChatId;
+  const input = $("chat-rename-input");
+  if (!chatId || !input) return;
+  const title = input.value.trim();
+  if (!title) {
+    toast("Введите название чата", "error");
+    return;
+  }
+  try {
+    const data = await api("/chats/" + encodeURIComponent(chatId), {
+      method: "PATCH",
+      json: { title: title },
+    });
+    if (data && data.chat) {
+      const index = state.chats.findIndex((c) => c.id === chatId);
+      if (index >= 0) state.chats[index] = data.chat;
+      renderChats();
+      renderCurrentChatTitle();
+      closeRenameChatModal();
+      toast("Чат переименован");
+    }
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    toast((err && err.message) || "Не удалось переименовать чат", "error");
+  }
+}
+
+async function deleteChat(chatId) {
+  const ok = await confirmDialog("Удалить чат и всю его историю?");
+  if (!ok) return;
+  try {
+    const data = await api("/chats/" + encodeURIComponent(chatId), {
+      method: "DELETE",
+    });
+    if (data && data.ok) {
+      state.chats = data.chats || state.chats.filter((c) => c.id !== chatId);
+      if (!state.chats.some((c) => c.id === state.currentChatId)) {
+        state.currentChatId = state.chats.length ? state.chats[0].id : null;
+      }
+      renderChats();
+      renderCurrentChatTitle();
+      if (state.currentChatId) await loadHistory();
+      else {
+        state.history = [];
+        renderHistory();
+      }
+      toast("Чат удалён");
+    }
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    toast((err && err.message) || "Не удалось удалить чат", "error");
+  }
+}
+
 async function loadHistory() {
-  const data = await api("/history?limit=50");
+  if (!state.currentChatId) {
+    await loadChats();
+  }
+  const query = state.currentChatId
+    ? "?limit=50&chat_id=" + encodeURIComponent(state.currentChatId)
+    : "?limit=50";
+  const data = await api("/history" + query);
+  if (data && data.chat_id && !state.currentChatId) {
+    state.currentChatId = data.chat_id;
+  }
   state.history = (data && data.messages) || [];
   renderHistory();
+  renderCurrentChatTitle();
 }
 
 function renderHistory() {
@@ -656,6 +884,7 @@ async function onFileSelected(event) {
 }
 
 async function handleChatResult(data) {
+  if (data && data.chat_id) state.currentChatId = data.chat_id;
   if (data && data.ok) {
     appendMsg({
       role: "assistant",
@@ -681,7 +910,10 @@ async function handleChatResult(data) {
 
     const hasTasks = (data.created_tasks || []).length > 0;
     const hasReminders = (data.created_reminders || []).length > 0;
-    const refreshes = [loadMe().catch(() => {})];
+    const refreshes = [
+      loadMe().catch(() => {}),
+      loadChats().catch(() => {}),
+    ];
     if (hasTasks) refreshes.push(loadTasks().catch(() => {}));
     if (hasReminders) refreshes.push(loadReminders().catch(() => {}));
     await Promise.all(refreshes);
@@ -699,7 +931,17 @@ async function sendChat() {
   const att = state.attachment;
   if (!text && !att) return;
 
+  if (!state.currentChatId) {
+    try {
+      await loadChats();
+    } catch (err) {
+      handleLoadError(err);
+      return;
+    }
+  }
+
   const payload = { text: text };
+  if (state.currentChatId) payload.chat_id = state.currentChatId;
   const userImages = [];
   let userText = text;
 
@@ -741,6 +983,11 @@ async function sendChat() {
   } catch (err) {
     hideTyping();
     if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    if (err instanceof ApiError && err.status === 404) {
+      state.currentChatId = null;
+      await loadChats().catch(() => {});
+      await loadHistory().catch(() => {});
+    }
     appendSystem((err && err.message) || "Ошибка отправки", true);
   } finally {
     state.sending = false;
@@ -836,7 +1083,9 @@ async function generateImage() {
     switchTab("chat");
     appendMsg({ role: "user", text: fullPrompt });
     showTyping();
-    const data = await api("/chat", { method: "POST", json: { text: fullPrompt } });
+    const payload = { text: fullPrompt };
+    if (state.currentChatId) payload.chat_id = state.currentChatId;
+    const data = await api("/chat", { method: "POST", json: payload });
     hideTyping();
     await handleChatResult(data);
     if (data && data.ok) {
@@ -896,10 +1145,12 @@ async function generateVideo() {
     }
 
     const payload = { prompt: prompt, image: image };
+    if (state.currentChatId) payload.chat_id = state.currentChatId;
     if (Number.isFinite(duration)) payload.duration = duration;
     const data = await api("/video", { method: "POST", json: payload });
 
     if (data && data.ok && data.video) {
+      if (data.chat_id) state.currentChatId = data.chat_id;
       const mime = data.mime || "video/mp4";
       const src = data.video.indexOf("data:") === 0
         ? data.video
@@ -913,6 +1164,7 @@ async function generateVideo() {
         video: src,
       });
       hideGenModal();
+      loadChats().catch(() => {});
       haptic("success");
       toast("Видео готово");
     } else {
@@ -1796,7 +2048,10 @@ async function onClearHistory() {
     const data = await api("/history/clear", { method: "POST" });
     if (data && data.ok) {
       state.history = [];
+      state.chats = [];
+      state.currentChatId = null;
       renderHistory();
+      await loadChats().catch(() => {});
       toast("История очищена");
     } else {
       toast((data && data.error) || "Не удалось очистить историю", "error");
@@ -1884,6 +2139,28 @@ function bindEvents() {
       sendChat();
     });
   }
+  const chatsOpen = $("chats-open");
+  if (chatsOpen) chatsOpen.addEventListener("click", openChatsModal);
+  const chatsClose = $("chats-close");
+  if (chatsClose) chatsClose.addEventListener("click", closeChatsModal);
+  const chatNew = $("chat-new");
+  if (chatNew) chatNew.addEventListener("click", createChat);
+  const chatsModal = $("chats-modal");
+  if (chatsModal) {
+    chatsModal.addEventListener("click", (event) => {
+      if (event.target === chatsModal) closeChatsModal();
+    });
+  }
+  const renameForm = $("chat-rename-form");
+  if (renameForm) renameForm.addEventListener("submit", submitRenameChat);
+  const renameClose = $("chat-rename-close");
+  if (renameClose) renameClose.addEventListener("click", closeRenameChatModal);
+  const renameModal = $("chat-rename-modal");
+  if (renameModal) {
+    renameModal.addEventListener("click", (event) => {
+      if (event.target === renameModal) closeRenameChatModal();
+    });
+  }
   const chatInput = $("chat-input");
   if (chatInput) {
     chatInput.addEventListener("input", (event) => autoGrow(event.target));
@@ -1929,6 +2206,16 @@ function bindEvents() {
   }
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
+    const renameModal = $("chat-rename-modal");
+    if (renameModal && !renameModal.classList.contains("hidden")) {
+      closeRenameChatModal();
+      return;
+    }
+    const chatsModal = $("chats-modal");
+    if (chatsModal && !chatsModal.classList.contains("hidden")) {
+      closeChatsModal();
+      return;
+    }
     const modal = $("gen-modal");
     if (modal && !modal.classList.contains("hidden")) closeGenModal();
   });
@@ -2011,6 +2298,7 @@ async function bootstrap() {
     return;
   }
   renderSettings();
+  await loadChats().catch(handleLoadError);
   await Promise.all([
     loadHistory().catch(handleLoadError),
     loadTasks().catch(handleLoadError),

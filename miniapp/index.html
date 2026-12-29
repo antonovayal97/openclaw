@@ -17,9 +17,13 @@
     <main id="main">
       <section id="tab-chat" class="section section-chat active">
         <div class="chat-toolbar" role="toolbar" aria-label="Действия в чате">
+          <button id="chats-open" class="toolbar-btn" type="button" aria-label="Чаты" aria-haspopup="dialog" aria-controls="chats-modal">
+            <span class="toolbar-icon" aria-hidden="true">🗂</span><span>Чаты</span>
+          </button>
           <button id="gen-open" class="toolbar-btn accent" type="button" aria-label="Генерация" aria-haspopup="dialog" aria-controls="gen-modal">
             <span class="toolbar-icon" aria-hidden="true">✨</span><span>Генерация</span>
           </button>
+          <span id="current-chat-title" class="chat-current-title" aria-live="polite"></span>
         </div>
         <div class="chat-body">
           <div id="chat-pull" class="pull-indicator" aria-hidden="true">
@@ -230,6 +234,34 @@
         <div id="video-status" class="muted small"></div>
         <button id="video-generate" class="btn primary" type="button">Сгенерировать</button>
       </div>
+    </div>
+  </div>
+
+  <div id="chats-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="chats-modal-title">
+    <div class="modal-card">
+      <div class="modal-handle" aria-hidden="true"></div>
+      <div class="modal-head">
+        <h3 id="chats-modal-title">Чаты</h3>
+        <button id="chats-close" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+      </div>
+      <button id="chat-new" class="btn primary" type="button">＋ Новый чат</button>
+      <div id="chats-list" class="chats-list"></div>
+    </div>
+  </div>
+
+  <div id="chat-rename-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="chat-rename-title">
+    <div class="modal-card">
+      <div class="modal-handle" aria-hidden="true"></div>
+      <div class="modal-head">
+        <h3 id="chat-rename-title">Переименовать чат</h3>
+        <button id="chat-rename-close" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+      </div>
+      <form id="chat-rename-form" class="form-card" autocomplete="off">
+        <label class="field">Название
+          <input id="chat-rename-input" type="text" maxlength="200" placeholder="Название чата">
+        </label>
+        <button class="btn primary" type="submit">Сохранить</button>
+      </form>
     </div>
   </div>
 

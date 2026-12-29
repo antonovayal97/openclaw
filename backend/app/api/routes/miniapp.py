@@ -17,7 +17,9 @@ from app.config import get_settings
 from app.dependencies import get_db
 from app.models import Plan, User
 from app.schemas.miniapp import (
+    ChatCreateRequest,
     ChatRequest,
+    ChatUpdateRequest,
     CheckoutRequest,
     KnowledgeAskRequest,
     KnowledgeDocumentRequest,
@@ -126,6 +128,15 @@ def _serialize_user(user: User) -> dict:
         "digest_hour": int(user.digest_hour),
         "personal_instructions": user.personal_instructions or "",
         "created_at": _iso(user.created_at),
+    }
+
+
+def _serialize_chat(chat) -> dict:
+    return {
+        "id": str(chat.id),
+        "title": chat.title,
+        "created_at": _iso(chat.created_at),
+        "updated_at": _iso(chat.updated_at),
     }
 
 
@@ -248,17 +259,91 @@ async def get_me(
     }
 
 
+@router.get("/chats")
+async def list_chats(
+    request: Request,
+    user: User = Depends(get_miniapp_user),
+    db: AsyncSession = Depends(get_db),
+):
+    services = get_services(request)
+    chats = await services.memory.list_chats(db, user.id)
+    if not chats:
+        await services.memory.ensure_default_chat(db, user.id)
+        chats = await services.memory.list_chats(db, user.id)
+    return {"chats": [_serialize_chat(chat) for chat in chats]}
+
+
+@router.post("/chats")
+async def create_chat(
+    payload: ChatCreateRequest,
+    request: Request,
+    user: User = Depends(get_miniapp_user),
+    db: AsyncSession = Depends(get_db),
+):
+    services = get_services(request)
+    chat = await services.memory.create_chat(db, user.id, payload.title)
+    return {"ok": True, "chat": _serialize_chat(chat)}
+
+
+@router.patch("/chats/{chat_id}")
+async def update_chat(
+    chat_id: str,
+    payload: ChatUpdateRequest,
+    request: Request,
+    user: User = Depends(get_miniapp_user),
+    db: AsyncSession = Depends(get_db),
+):
+    services = get_services(request)
+    chat = await services.memory.rename_chat(db, user.id, chat_id, payload.title)
+    if chat is None:
+        raise HTTPException(status_code=404, detail="Чат не найден")
+    return {"ok": True, "chat": _serialize_chat(chat)}
+
+
+@router.delete("/chats/{chat_id}")
+async def delete_chat(
+    chat_id: str,
+    request: Request,
+    user: User = Depends(get_miniapp_user),
+    db: AsyncSession = Depends(get_db),
+):
+    services = get_services(request)
+    chat = await services.memory.get_chat(db, user.id, chat_id)
+    if chat is None:
+        raise HTTPException(status_code=404, detail="Чат не найден")
+    deleted = await services.memory.delete_chat(db, user.id, chat.id)
+    chats = await services.memory.list_chats(db, user.id)
+    if not chats:
+        await services.memory.ensure_default_chat(db, user.id)
+        chats = await services.memory.list_chats(db, user.id)
+    return {
+        "ok": True,
+        "deleted": deleted,
+        "chats": [_serialize_chat(item) for item in chats],
+    }
+
+
 @router.get("/history")
 async def get_history(
     request: Request,
     limit: int = 50,
+    chat_id: str | None = None,
     user: User = Depends(get_miniapp_user),
     db: AsyncSession = Depends(get_db),
 ):
     services = get_services(request)
     limit = max(1, min(limit, 200))
-    messages = await services.memory.get_history(db, user.id, limit=limit)
+    if chat_id is not None:
+        chat = await services.memory.get_chat(db, user.id, chat_id)
+        if chat is None:
+            raise HTTPException(status_code=404, detail="Чат не найден")
+    else:
+        chat = await services.memory.ensure_default_chat(db, user.id)
+    messages = await services.memory.get_history(
+        db, user.id, limit=limit, chat_id=chat.id
+    )
     return {
+        "chat_id": str(chat.id),
         "messages": [
             {
                 "id": str(m.id),
@@ -358,6 +443,13 @@ async def chat(
     if not payload.text.strip() and not images and voice is None and document is None:
         raise HTTPException(status_code=400, detail="Пустое сообщение")
 
+    if payload.chat_id:
+        chat = await services.memory.get_chat(db, user.id, payload.chat_id)
+        if chat is None:
+            raise HTTPException(status_code=404, detail="Чат не найден")
+    else:
+        chat = await services.memory.ensure_default_chat(db, user.id)
+
     reply = await services.assistant.chat(
         db,
         user,
@@ -365,9 +457,11 @@ async def chat(
         images=images or None,
         voice=voice,
         document=document,
+        chat_id=chat.id,
     )
     return {
         "ok": reply.ok,
+        "chat_id": str(chat.id),
         "reply": reply.text,
         "reply_html": markdown_to_html(reply.text or "") if reply.ok else None,
         "images": reply.images,
@@ -842,12 +936,22 @@ async def update_settings(
 @router.post("/history/clear")
 async def clear_history(
     request: Request,
+    chat_id: str | None = None,
     user: User = Depends(get_miniapp_user),
     db: AsyncSession = Depends(get_db),
 ):
     services = get_services(request)
+    if chat_id is not None:
+        chat = await services.memory.get_chat(db, user.id, chat_id)
+        if chat is None:
+            raise HTTPException(status_code=404, detail="Чат не найден")
+        deleted = await services.memory.clear_history(
+            db, user.id, chat_id=chat.id
+        )
+        await services.openclaw.reset_chat_session(db, user, chat)
+        return {"ok": True, "deleted": deleted, "chat_id": str(chat.id)}
     deleted = await services.memory.clear_history(db, user.id)
-    await services.openclaw.reset_user_session(db, user)
+    await services.openclaw.reset_all_sessions(db, user)
     return {"ok": True, "deleted": deleted}
 
 
@@ -874,10 +978,17 @@ async def generate_video(
     image = payload.image
     if image and not image.startswith("data:image/"):
         raise HTTPException(status_code=400, detail="Некорректное изображение")
+    if payload.chat_id:
+        chat = await services.memory.get_chat(db, user.id, payload.chat_id)
+        if chat is None:
+            raise HTTPException(status_code=404, detail="Чат не найден")
+    else:
+        chat = await services.memory.ensure_default_chat(db, user.id)
     return await services.assistant.generate_video(
         db,
         user,
         prompt=payload.prompt,
         image_data_url=image,
         duration=payload.duration,
+        chat_id=chat.id,
     )

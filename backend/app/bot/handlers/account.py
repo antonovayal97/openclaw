@@ -152,7 +152,7 @@ async def cb_clear_yes(callback: CallbackQuery, services: BotServices) -> None:
             await callback.answer("Сначала выполните /start", show_alert=True)
             return
         deleted = await services.memory.clear_history(db, user.id)
-        await services.openclaw.reset_user_session(db, user)
+        await services.openclaw.reset_all_sessions(db, user)
     await callback.message.answer(f"✅ История очищена ({deleted} сообщений удалено).")
     await callback.answer()
 

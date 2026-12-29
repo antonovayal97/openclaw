@@ -722,6 +722,8 @@ async def _process(
             await message.answer("⛔ Ваш доступ заблокирован. /support")
             return
 
+        chat = await services.memory.ensure_default_chat(db, user.id)
+
         subscription = await services.subscriptions.get_active_subscription(db, user)
         if subscription is None or subscription.plan is None:
             await message.answer("💳 Для общения с AI нужна активная подписка.")
@@ -825,7 +827,7 @@ async def _process(
                     # Older Gateways do not expose /tools/invoke: fall back to
                     # the regular agent path instead of failing the request.
                     result = await services.openclaw.send_message(
-                        db, user, text, images
+                        db, user, text, images, chat=chat
                     )
                 else:
                     result = OpenClawResult(
@@ -836,7 +838,7 @@ async def _process(
                     )
             else:
                 result = await services.openclaw.send_message(
-                    db, user, text, images
+                    db, user, text, images, chat=chat
                 )
         finally:
             stop_event.set()
@@ -865,10 +867,15 @@ async def _process(
                 db, services, user, reminder_source, task_specs
             )
             await services.memory.save_message(
-                db, user.id, "user", memory_text, images=images
+                db, user.id, "user", memory_text, chat_id=chat.id, images=images
             )
             await services.memory.save_message(
-                db, user.id, "assistant", reply_text, images=result.images
+                db,
+                user.id,
+                "assistant",
+                reply_text,
+                chat_id=chat.id,
+                images=result.images,
             )
             display_text = _strip_file_references(reply_text)
             display_text = _strip_gateway_media(display_text)

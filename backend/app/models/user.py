@@ -16,9 +16,10 @@ def utcnow() -> datetime:
 class User(Base):
     """A paying customer, identified by their Telegram ID.
 
-    The OpenClaw session key is derived ONLY from the internal user id and
-    a server-side generation counter. User-controlled input never reaches
-    the session key (see app/services/openclaw_service.py).
+    The legacy OpenClaw session key is derived ONLY from the internal user
+    id and a server-side generation counter; each chat thread has its own
+    server-derived key (see app/services/openclaw_service.py). User-controlled
+    input never reaches any session key.
     """
 
     __tablename__ = "users"

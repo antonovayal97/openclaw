@@ -14,13 +14,16 @@ def utcnow() -> datetime:
 
 
 class Message(Base):
-    """One dialog message stored per user. Isolated by user_id."""
+    """One dialog message stored per user and chat thread."""
 
     __tablename__ = "messages"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, ForeignKey("users.id"), index=True, nullable=False
+    )
+    chat_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("chats.id"), index=True, nullable=False
     )
     role: Mapped[str] = mapped_column(String(16), nullable=False)  # user | assistant
     content: Mapped[str] = mapped_column(Text, nullable=False)
@@ -33,4 +36,4 @@ class Message(Base):
     )
 
     def __repr__(self) -> str:
-        return f"<Message user={self.user_id} role={self.role}>"
+        return f"<Message user={self.user_id} chat={self.chat_id} role={self.role}>"

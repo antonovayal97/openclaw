@@ -87,12 +87,24 @@ class AssistantService:
         images: list[str] | None = None,
         voice: VoiceAudio | None = None,
         document: DocumentInput | None = None,
+        chat_id=None,
     ) -> AssistantReply:
         services = self._services
 
         access_error = await self._check_access(db, user)
         if access_error is not None:
             return access_error
+
+        if chat_id is None:
+            chat = await services.memory.ensure_default_chat(db, user.id)
+        else:
+            chat = await services.memory.get_chat(db, user.id, chat_id)
+            if chat is None:
+                return AssistantReply(
+                    False,
+                    error="Чат не найден",
+                    error_code="chat_not_found",
+                )
 
         try:
             if voice is not None:
@@ -178,7 +190,7 @@ class AssistantService:
                     # Older Gateways do not expose /tools/invoke: fall back to
                     # the regular agent path instead of failing the request.
                     result = await services.openclaw.send_message(
-                        db, user, text, images
+                        db, user, text, images, chat=chat
                     )
                 else:
                     result = OpenClawResult(
@@ -189,7 +201,7 @@ class AssistantService:
                     )
             else:
                 result = await services.openclaw.send_message(
-                    db, user, text, images
+                    db, user, text, images, chat=chat
                 )
         finally:
             await services.usage.release_parallel_lock(user.telegram_id)
@@ -345,13 +357,14 @@ class AssistantService:
         # Persist the dialog with its attachments so a Mini App refresh can
         # restore images/files instead of dropping them from the history.
         await services.memory.save_message(
-            db, user.id, "user", memory_text, images=images
+            db, user.id, "user", memory_text, chat_id=chat.id, images=images
         )
         await services.memory.save_message(
             db,
             user.id,
             "assistant",
             display_text,
+            chat_id=chat.id,
             images=images_out,
             files=[
                 {
@@ -518,6 +531,7 @@ class AssistantService:
         prompt: str,
         image_data_url: str | None = None,
         duration: int | None = None,
+        chat_id=None,
     ) -> dict:
         services = self._services
 
@@ -561,6 +575,17 @@ class AssistantService:
                 "error": "Слишком много запросов. Подождите минуту.",
                 "error_code": "rate_limit",
             }
+
+        if chat_id is None:
+            chat = await services.memory.ensure_default_chat(db, user.id)
+        else:
+            chat = await services.memory.get_chat(db, user.id, chat_id)
+            if chat is None:
+                return {
+                    "ok": False,
+                    "error": "Чат не найден",
+                    "error_code": "chat_not_found",
+                }
 
         if duration is not None:
             min_duration, max_duration = duration_bounds(services.settings)
@@ -625,10 +650,16 @@ class AssistantService:
         )
         caption = f"🎬 {caption_prompt}" if caption_prompt else "🎬 Видео"
         await services.memory.save_message(
-            db, user.id, "assistant", caption, video=video_data_url
+            db,
+            user.id,
+            "assistant",
+            caption,
+            chat_id=chat.id,
+            video=video_data_url,
         )
         return {
             "ok": True,
+            "chat_id": str(chat.id),
             "video": video_data_url,
             "mime": result.mime_type,
         }

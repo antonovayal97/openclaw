@@ -11,10 +11,10 @@ or CLI commands are used:
   operator-level secret and lives only in the server-side .env file.
 * Session isolation: the ``user`` field of a chat-completions request makes
   the Gateway derive a stable session key, so repeated calls with the same
-  ``user`` value continue the same agent session. The key is derived ONLY
-  from the internal user id plus a server-side generation counter; user
-  input never reaches it. Reserved namespaces (``subagent:``, ``cron:``,
-  ``acp:``) are never used.
+  ``user`` value continue the same agent session. Each chat thread has its
+  own key derived ONLY from the internal user id, chat id and a server-side
+  generation counter; user input never reaches it. Reserved namespaces
+  (``subagent:``, ``cron:``, ``acp:``) are never used.
 * Documented error handling:
   - HTTP 409: the session was archived -> rotate the session key and retry.
   - HTTP 503 with code ``agent_database_starting``: retry after
@@ -41,6 +41,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
+from app.models.chat import Chat
 from app.models.usage import UsageRecord
 from app.models.user import User
 from app.services.agent_provisioner import AgentProvisioner
@@ -455,6 +456,13 @@ class OpenClawService:
         """Build the server-derived session key. Never uses user input."""
         return f"clawsaas-u{user.id.hex}-g{user.ai_session_gen}"
 
+    @staticmethod
+    def _build_chat_session_key(user: User, chat: Chat) -> str:
+        """Build a per-chat session key. Never uses user input."""
+        return (
+            f"clawsaas-u{user.id.hex}-c{chat.id.hex}-g{chat.session_gen}"
+        )
+
     def user_workspace_dir(self, user: User) -> str:
         """The user's private workspace directory (server-derived)."""
         return str(self._provisioner.workspace_dir(user))
@@ -484,6 +492,46 @@ class OpenClawService:
         """Return the user's current session key, or None if not created."""
         return user.ai_session_key
 
+    async def create_chat_session(
+        self, db: AsyncSession, user: User, chat: Chat
+    ) -> str:
+        """Create (or return) the OpenClaw session bound to one chat thread."""
+        if chat.session_key:
+            return chat.session_key
+        chat.session_gen = int(chat.session_gen or 0) + 1
+        chat.session_key = self._build_chat_session_key(user, chat)
+        await db.commit()
+        agent_id = await asyncio.to_thread(self._provisioner.ensure_agent, user)
+        if agent_id is None and self._settings.openclaw_per_user_agents:
+            logger.warning(
+                "Per-user agent provisioning failed for user %s at chat "
+                "session creation; chat requests will fail closed until it "
+                "succeeds",
+                user.id,
+            )
+        logger.info(
+            "Created OpenClaw chat session %s for user %s chat %s",
+            chat.session_key,
+            user.id,
+            chat.id,
+        )
+        return chat.session_key
+
+    async def reset_chat_session(
+        self, db: AsyncSession, user: User, chat: Chat
+    ) -> str:
+        """Rotate one chat's session key, starting a fresh agent context."""
+        chat.session_gen = int(chat.session_gen or 0) + 1
+        chat.session_key = self._build_chat_session_key(user, chat)
+        await db.commit()
+        logger.info(
+            "Reset OpenClaw chat session for user %s chat %s -> %s",
+            user.id,
+            chat.id,
+            chat.session_key,
+        )
+        return chat.session_key
+
     async def reset_user_session(self, db: AsyncSession, user: User) -> str:
         """Rotate the session key, starting a fresh agent session.
 
@@ -497,6 +545,19 @@ class OpenClawService:
         logger.info("Reset OpenClaw session for user %s -> %s", user.id, user.ai_session_key)
         return user.ai_session_key
 
+    async def reset_all_sessions(self, db: AsyncSession, user: User) -> str:
+        """Rotate the legacy user session and every chat session."""
+        user.ai_session_gen += 1
+        user.ai_session_key = self._build_session_key(user)
+        chats = (
+            await db.execute(select(Chat).where(Chat.user_id == user.id))
+        ).scalars().all()
+        for chat in chats:
+            chat.session_gen = int(chat.session_gen or 0) + 1
+            chat.session_key = self._build_chat_session_key(user, chat)
+        await db.commit()
+        return user.ai_session_key
+
     async def delete_user_session(self, db: AsyncSession, user: User) -> None:
         """Delete the user's session binding and per-user agent (GDPR).
 
@@ -505,6 +566,12 @@ class OpenClawService:
         files become unreachable.
         """
         user.ai_session_key = None
+        chats = (
+            await db.execute(select(Chat).where(Chat.user_id == user.id))
+        ).scalars().all()
+        for chat in chats:
+            chat.session_key = None
+            chat.session_gen = int(chat.session_gen or 0) + 1
         await db.commit()
         await asyncio.to_thread(self._provisioner.delete_agent, user)
         logger.info("Deleted OpenClaw session binding for user %s", user.id)
@@ -519,15 +586,27 @@ class OpenClawService:
         user: User,
         text: str,
         images: list[str] | None = None,
+        chat: Chat | None = None,
     ) -> OpenClawResult:
         """Send a message to the user's personal OpenClaw session.
+
+        When ``chat`` is provided, the request targets that chat's own
+        session so each thread keeps a separate agent context. Without a
+        chat the legacy per-user session is used.
 
         ``images`` is a list of base64 data URLs (``data:image/...;base64,...``).
         Image support requires the Gateway image policy to accept data URLs
         (configured by install.sh under
         ``gateway.http.endpoints.chatCompletions.images``).
         """
-        session_key = user.ai_session_key or await self.create_user_session(db, user)
+        if chat is not None:
+            session_key = chat.session_key or await self.create_chat_session(
+                db, user, chat
+            )
+        else:
+            session_key = user.ai_session_key or await self.create_user_session(
+                db, user
+            )
 
         # Route the request to the user's own OpenClaw agent (own workspace,
         # agentDir and sessions). The default agent's workspace is shared by
@@ -629,10 +708,16 @@ class OpenClawService:
             # Archived session -> rotate key and retry once.
             if response.status_code == 409 and not rotated:
                 rotated = True
-                session_key = await self.reset_user_session(db, user)
+                old_key = session_key
+                if chat is not None:
+                    session_key = await self.reset_chat_session(db, user, chat)
+                else:
+                    session_key = await self.reset_user_session(db, user)
                 payload["user"] = session_key
                 logger.info(
-                    "Session %s archived; rotated to %s and retrying", session_key, session_key
+                    "Session %s archived; rotated to %s and retrying",
+                    old_key,
+                    session_key,
                 )
                 continue
 
