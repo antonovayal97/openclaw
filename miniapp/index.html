@@ -78,31 +78,22 @@
         </div>
 
         <div class="card form-card kb-tools-card">
-          <div class="chips kb-mode-tabs" id="kb-mode-tabs" role="tablist" aria-label="Поиск или вопрос по базе">
-            <button id="kb-mode-search" class="chip active" type="button" role="tab" data-kb-mode="search" aria-selected="true" aria-controls="kb-panel-search">🔎 Поиск</button>
-            <button id="kb-mode-ask" class="chip" type="button" role="tab" data-kb-mode="ask" aria-selected="false" aria-controls="kb-panel-ask">💬 Спросить</button>
-          </div>
           <div id="kb-scope-hint" class="kb-scope-hint muted small hidden"></div>
-          <div id="kb-panel-search" class="kb-panel" role="tabpanel" aria-labelledby="kb-mode-search">
-            <form id="kb-search-form" class="kb-search" autocomplete="off">
-              <div class="kb-search-field">
-                <input id="kb-search-input" type="search" placeholder="Например: условия договора" aria-label="Поиск по базе знаний">
-                <button id="kb-search-clear" class="kb-search-clear hidden" type="button" aria-label="Очистить поиск">✕</button>
+          <form id="kb-query-form" class="kb-query-form" autocomplete="off">
+            <label class="field">Запрос или вопрос
+              <div class="kb-query-field">
+                <textarea id="kb-query-input" rows="2" placeholder="Например: условия договора или «Что написано в договоре о сроках?»"></textarea>
+                <button id="kb-query-clear" class="kb-query-clear hidden" type="button" aria-label="Очистить запрос">✕</button>
               </div>
-              <button class="btn primary" type="submit">Найти</button>
-            </form>
-            <div id="kb-search-meta" class="kb-result-meta hidden" aria-live="polite"></div>
-            <div id="kb-search-results" class="list"></div>
-          </div>
-          <div id="kb-panel-ask" class="kb-panel hidden" role="tabpanel" aria-labelledby="kb-mode-ask">
-            <form id="kb-ask-form" class="form-card kb-ask-form" autocomplete="off">
-              <label class="field">Вопрос
-                <textarea id="kb-ask-input" rows="2" placeholder="Что написано в моих документах о…"></textarea>
-              </label>
-              <button class="btn primary" type="submit">Спросить</button>
-            </form>
-            <div id="kb-answer" class="kb-answer hidden" aria-live="polite"></div>
-          </div>
+            </label>
+            <div class="kb-query-actions">
+              <button id="kb-search-submit" class="btn" type="submit" data-kb-action="search">🔎 Найти</button>
+              <button id="kb-ask-submit" class="btn primary" type="submit" data-kb-action="ask">💬 Спросить</button>
+            </div>
+          </form>
+          <div id="kb-search-meta" class="kb-result-meta hidden" aria-live="polite"></div>
+          <div id="kb-search-results" class="list"></div>
+          <div id="kb-answer" class="kb-answer hidden" aria-live="polite"></div>
         </div>
 
         <div class="kb-list-head">

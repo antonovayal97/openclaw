@@ -1634,19 +1634,24 @@ function renderKnowledgeCard(item) {
 }
 
 function updateKnowledgeSearchClear() {
-  const input = $("kb-search-input");
-  const clear = $("kb-search-clear");
+  const input = $("kb-query-input");
+  const clear = $("kb-query-clear");
   if (!input || !clear) return;
   clear.classList.toggle("hidden", !input.value.trim());
 }
 
-function clearKnowledgeSearch() {
+function clearKnowledgeSearchResults() {
   state.knowledgeSearch = [];
   state.knowledgeSearchQuery = "";
-  const input = $("kb-search-input");
+  renderKnowledgeSearch();
+}
+
+function clearKnowledgeSearch() {
+  clearKnowledgeSearchResults();
+  clearKnowledgeAnswer();
+  const input = $("kb-query-input");
   if (input) input.value = "";
   updateKnowledgeSearchClear();
-  renderKnowledgeSearch();
 }
 
 function renderKnowledgeSearch() {
@@ -1724,55 +1729,86 @@ function renderKnowledgeSearch() {
   }
 }
 
-async function runKnowledgeSearch(queryOverride) {
-  const input = $("kb-search-input");
-  const q =
-    queryOverride != null
-      ? String(queryOverride).trim()
-      : input
-        ? input.value.trim()
-        : "";
-  const meta = $("kb-search-meta");
-  const results = $("kb-search-results");
-  const form = $("kb-search-form");
-  const btn = form ? form.querySelector('button[type="submit"]') : null;
+async function knowledgeQuery(query, mode) {
+  const q = String(query || "").trim();
+  const isAsk = mode === "ask";
+  const input = $("kb-query-input");
+  const searchBtn = $("kb-search-submit");
+  const askBtn = $("kb-ask-submit");
+  const btn = isAsk ? askBtn : searchBtn;
   if (!q) {
-    state.knowledgeSearch = [];
-    state.knowledgeSearchQuery = "";
-    renderKnowledgeSearch();
+    toast(isAsk ? "Введите вопрос" : "Введите запрос", "error");
+    if (input) input.focus();
     return;
   }
-  state.knowledgeSearchQuery = q;
-  if (btn) btn.disabled = true;
-  if (meta) {
-    meta.textContent = "Ищу…";
-    meta.classList.remove("hidden");
-  }
-  if (results) {
-    results.innerHTML = "";
-    const loading = document.createElement("div");
-    loading.className = "kb-loading";
-    loading.innerHTML =
-      '<span class="kb-spinner" aria-hidden="true"></span> Ищу по материалам…';
-    results.appendChild(loading);
-  }
-  const params = new URLSearchParams({ q: q, limit: "10" });
-  if (state.knowledgeCategory) params.set("category", state.knowledgeCategory);
-  try {
-    const data = await api("/knowledge/search?" + params.toString());
-    state.knowledgeSearch = (data && data.results) || [];
-    renderKnowledgeSearch();
-  } catch (err) {
-    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
-    state.knowledgeSearch = [];
-    renderKnowledgeSearch();
+  const originalText = btn ? btn.textContent : "";
+  if (searchBtn) searchBtn.disabled = true;
+  if (askBtn) askBtn.disabled = true;
+  if (btn) btn.textContent = isAsk ? "Спрашиваю…" : "Ищу…";
+  if (isAsk) {
+    clearKnowledgeSearchResults();
+    const answerEl = $("kb-answer");
+    if (answerEl) {
+      answerEl.classList.remove("hidden");
+      answerEl.innerHTML = "";
+      const loading = document.createElement("div");
+      loading.className = "kb-loading";
+      loading.innerHTML =
+        '<span class="kb-spinner" aria-hidden="true"></span> Ищу ответ в ваших материалах…';
+      answerEl.appendChild(loading);
+    }
+  } else {
+    clearKnowledgeAnswer();
+    state.knowledgeSearchQuery = q;
+    const meta = $("kb-search-meta");
+    const results = $("kb-search-results");
     if (meta) {
-      meta.textContent = (err && err.message) || "Ошибка поиска";
+      meta.textContent = "Ищу…";
       meta.classList.remove("hidden");
     }
-    toast((err && err.message) || "Ошибка поиска", "error");
+    if (results) {
+      results.innerHTML = "";
+      const loading = document.createElement("div");
+      loading.className = "kb-loading";
+      loading.innerHTML =
+        '<span class="kb-spinner" aria-hidden="true"></span> Ищу по материалам…';
+      results.appendChild(loading);
+    }
+  }
+  try {
+    if (isAsk) {
+      const body = { question: q };
+      if (state.knowledgeCategory) body.category = state.knowledgeCategory;
+      const data = await api("/knowledge/ask", { method: "POST", json: body });
+      renderKnowledgeAnswer(data);
+    } else {
+      const params = new URLSearchParams({ q: q, limit: "10" });
+      if (state.knowledgeCategory) params.set("category", state.knowledgeCategory);
+      const data = await api("/knowledge/search?" + params.toString());
+      state.knowledgeSearch = (data && data.results) || [];
+      renderKnowledgeSearch();
+    }
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    if (isAsk) {
+      renderKnowledgeAnswer({
+        ok: false,
+        error: (err && err.message) || "Не удалось получить ответ",
+      });
+    } else {
+      state.knowledgeSearch = [];
+      renderKnowledgeSearch();
+      const meta = $("kb-search-meta");
+      if (meta) {
+        meta.textContent = (err && err.message) || "Ошибка поиска";
+        meta.classList.remove("hidden");
+      }
+      toast((err && err.message) || "Ошибка поиска", "error");
+    }
   } finally {
-    if (btn) btn.disabled = false;
+    if (searchBtn) searchBtn.disabled = false;
+    if (askBtn) askBtn.disabled = false;
+    if (btn) btn.textContent = originalText;
   }
 }
 
@@ -1917,7 +1953,7 @@ async function refreshKnowledgeViews() {
     return;
   }
   if (state.knowledgeSearchQuery) {
-    await runKnowledgeSearch(state.knowledgeSearchQuery);
+    await knowledgeQuery(state.knowledgeSearchQuery, "search");
   }
 }
 
@@ -2018,24 +2054,6 @@ function updateKnowledgeNoteCounter() {
   const len = contentEl.value.length;
   counter.textContent =
     len + " " + pluralRu(len, "символ", "символа", "символов");
-}
-
-function setKnowledgeToolMode(mode) {
-  const isAsk = mode === "ask";
-  const searchTab = $("kb-mode-search");
-  const askTab = $("kb-mode-ask");
-  const searchPanel = $("kb-panel-search");
-  const askPanel = $("kb-panel-ask");
-  if (searchTab) {
-    searchTab.classList.toggle("active", !isAsk);
-    searchTab.setAttribute("aria-selected", !isAsk ? "true" : "false");
-  }
-  if (askTab) {
-    askTab.classList.toggle("active", isAsk);
-    askTab.setAttribute("aria-selected", isAsk ? "true" : "false");
-  }
-  if (searchPanel) searchPanel.classList.toggle("hidden", isAsk);
-  if (askPanel) askPanel.classList.toggle("hidden", !isAsk);
 }
 
 function setKnowledgeAddMode(mode) {
@@ -2250,53 +2268,13 @@ async function onKnowledgeUploadSubmit(event) {
   }
 }
 
-async function onKnowledgeSearchSubmit(event) {
+async function onKnowledgeQuerySubmit(event) {
   event.preventDefault();
-  await runKnowledgeSearch();
-}
-
-async function onKnowledgeAskSubmit(event) {
-  event.preventDefault();
-  const input = $("kb-ask-input");
-  const btn = event.target.querySelector('button[type="submit"]');
-  const question = input ? input.value.trim() : "";
-  if (!question) {
-    toast("Введите вопрос", "error");
-    if (input) input.focus();
-    return;
-  }
-  const originalText = btn ? btn.textContent : "";
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = "Спрашиваю…";
-  }
-  const answerEl = $("kb-answer");
-  if (answerEl) {
-    answerEl.classList.remove("hidden");
-    answerEl.innerHTML = "";
-    const loading = document.createElement("div");
-    loading.className = "kb-loading";
-    loading.innerHTML =
-      '<span class="kb-spinner" aria-hidden="true"></span> Ищу ответ в ваших материалах…';
-    answerEl.appendChild(loading);
-  }
-  try {
-    const body = { question: question };
-    if (state.knowledgeCategory) body.category = state.knowledgeCategory;
-    const data = await api("/knowledge/ask", { method: "POST", json: body });
-    renderKnowledgeAnswer(data);
-  } catch (err) {
-    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
-    renderKnowledgeAnswer({
-      ok: false,
-      error: (err && err.message) || "Не удалось получить ответ",
-    });
-  } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = originalText;
-    }
-  }
+  const submitter = event.submitter || document.activeElement;
+  const action = submitter && submitter.getAttribute("data-kb-action");
+  const input = $("kb-query-input");
+  const query = input ? input.value : "";
+  await knowledgeQuery(query, action === "ask" ? "ask" : "search");
 }
 
 function buildKnowledgeCategoryOptions() {
@@ -2838,7 +2816,7 @@ function bindEvents() {
       clearKnowledgeAnswer();
       loadKnowledge().catch(handleLoadError);
       if (state.knowledgeSearchQuery) {
-        runKnowledgeSearch(state.knowledgeSearchQuery);
+        knowledgeQuery(state.knowledgeSearchQuery, "search");
       }
     });
   }
@@ -2852,36 +2830,24 @@ function bindEvents() {
   if (kbNoteForm) kbNoteForm.addEventListener("submit", onKnowledgeNoteSubmit);
   const kbUploadForm = $("kb-upload-form");
   if (kbUploadForm) kbUploadForm.addEventListener("submit", onKnowledgeUploadSubmit);
-  const kbSearchForm = $("kb-search-form");
-  if (kbSearchForm) kbSearchForm.addEventListener("submit", onKnowledgeSearchSubmit);
-  const kbAskForm = $("kb-ask-form");
-  if (kbAskForm) kbAskForm.addEventListener("submit", onKnowledgeAskSubmit);
-
-  const kbModeTabs = $("kb-mode-tabs");
-  if (kbModeTabs) {
-    kbModeTabs.addEventListener("click", (event) => {
-      const btn = event.target.closest("button[data-kb-mode]");
-      if (!btn) return;
-      setKnowledgeToolMode(btn.getAttribute("data-kb-mode"));
-      haptic("light");
-    });
-  }
-  const kbSearchInput = $("kb-search-input");
-  if (kbSearchInput) {
-    const onSearchInput = () => {
+  const kbQueryForm = $("kb-query-form");
+  if (kbQueryForm) kbQueryForm.addEventListener("submit", onKnowledgeQuerySubmit);
+  const kbQueryInput = $("kb-query-input");
+  if (kbQueryInput) {
+    const onQueryInput = () => {
       updateKnowledgeSearchClear();
-      if (!kbSearchInput.value.trim() && state.knowledgeSearchQuery) {
-        clearKnowledgeSearch();
+      if (!kbQueryInput.value.trim() && state.knowledgeSearchQuery) {
+        clearKnowledgeSearchResults();
       }
     };
-    kbSearchInput.addEventListener("input", onSearchInput);
-    kbSearchInput.addEventListener("search", onSearchInput);
+    kbQueryInput.addEventListener("input", onQueryInput);
+    kbQueryInput.addEventListener("search", onQueryInput);
   }
-  const kbSearchClear = $("kb-search-clear");
-  if (kbSearchClear) {
-    kbSearchClear.addEventListener("click", () => {
+  const kbQueryClear = $("kb-query-clear");
+  if (kbQueryClear) {
+    kbQueryClear.addEventListener("click", () => {
       clearKnowledgeSearch();
-      if (kbSearchInput) kbSearchInput.focus();
+      if (kbQueryInput) kbQueryInput.focus();
       haptic("light");
     });
   }
