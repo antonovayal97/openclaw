@@ -1064,6 +1064,32 @@ h2 {
   word-break: break-word;
   line-height: 1.5;
 }
+.kb-answer-text b, .kb-answer-text strong { font-weight: 800; }
+.kb-answer-text i, .kb-answer-text em { font-style: italic; }
+.kb-answer-text s { text-decoration: line-through; }
+.kb-answer-text a { color: var(--link); text-decoration: underline; word-break: break-word; }
+.kb-answer-text code {
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+}
+.kb-answer-text pre {
+  margin: 6px 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  overflow-x: auto;
+  white-space: pre;
+}
+.kb-answer-text pre code { background: transparent; padding: 0; }
+.kb-answer-text blockquote {
+  margin: 6px 0;
+  padding: 4px 10px;
+  border-left: 3px solid var(--border);
+  color: var(--hint);
+}
 .kb-answer-error { color: var(--destructive); font-size: 13px; line-height: 1.45; }
 .kb-sources { display: flex; flex-wrap: wrap; gap: 6px; }
 .kb-source {

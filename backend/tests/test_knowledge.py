@@ -509,7 +509,11 @@ async def test_miniapp_knowledge_ask_with_subscription(client, db, plan):
         captured["body"] = json.loads(request.content)
         return httpx.Response(
             200,
-            json={"choices": [{"message": {"content": "В понедельник до 12:00."}}]},
+            json={
+                "choices": [
+                    {"message": {"content": "**В понедельник** до 12:00."}}
+                ]
+            },
         )
 
     mock = await make_mock_service(handler)
@@ -529,6 +533,7 @@ async def test_miniapp_knowledge_ask_with_subscription(client, db, plan):
     body = resp.json()
     assert body["ok"] is True, body
     assert "понедельник" in body["answer"]
+    assert "<b>В понедельник</b>" in body["answer_html"]
     assert body["sources"] and body["sources"][0]["title"] == "Регламент"
     assert "каждый понедельник" in captured["body"]["messages"][0]["content"]
 

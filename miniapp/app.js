@@ -580,6 +580,21 @@ function renderHistory() {
   scrollChat();
 }
 
+function wireExternalLinks(root) {
+  for (const link of root.querySelectorAll("a[href]")) {
+    link.setAttribute("target", "_blank");
+    link.setAttribute("rel", "noopener noreferrer");
+    link.addEventListener("click", (event) => {
+      const url = link.getAttribute("href") || "";
+      if (!/^https?:\/\//i.test(url)) return;
+      if (state.tg && typeof state.tg.openLink === "function") {
+        event.preventDefault();
+        state.tg.openLink(url);
+      }
+    });
+  }
+}
+
 function appendMsg(opts) {
   const o = opts || {};
   const role = o.role || "assistant";
@@ -609,18 +624,7 @@ function appendMsg(opts) {
     t.className = "msg-text";
     if (role === "assistant" && html) {
       t.innerHTML = html;
-      for (const link of t.querySelectorAll("a[href]")) {
-        link.setAttribute("target", "_blank");
-        link.setAttribute("rel", "noopener noreferrer");
-        link.addEventListener("click", (event) => {
-          const url = link.getAttribute("href") || "";
-          if (!/^https?:\/\//i.test(url)) return;
-          if (state.tg && typeof state.tg.openLink === "function") {
-            event.preventDefault();
-            state.tg.openLink(url);
-          }
-        });
-      }
+      wireExternalLinks(t);
     } else {
       t.textContent = text;
     }
@@ -1848,7 +1852,12 @@ function renderKnowledgeAnswer(data) {
   }
   const text = document.createElement("div");
   text.className = "kb-answer-text";
-  text.textContent = data.answer || "";
+  if (data.answer_html) {
+    text.innerHTML = data.answer_html;
+    wireExternalLinks(text);
+  } else {
+    text.textContent = data.answer || "";
+  }
   el.appendChild(text);
   const sources = data.sources || [];
   if (sources.length) {

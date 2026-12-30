@@ -807,6 +807,9 @@ async def ask_knowledge(
     return {
         "ok": answer.ok,
         "answer": answer.answer,
+        "answer_html": (
+            markdown_to_html(answer.answer or "") if answer.ok else None
+        ),
         "sources": answer.sources,
         "error": answer.error,
         "error_code": answer.error_code,

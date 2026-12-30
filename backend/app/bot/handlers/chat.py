@@ -181,10 +181,19 @@ _LABEL_EXT_RE = _BARE_EXT_RE + r"|txt|md|csv|json"
 # ("moon.jpg"). The agent does not always emit a file:// link; such names are
 # resolved against the workspace root like file:// references. The lookbehind
 # keeps matches inside URLs, paths and longer words out.
-BARE_FILE_RE = re.compile(
-    r"(?<![\w/.-])"
-    r"((?:[\w.-]+/)*[\w.-]+\.(?:" + _BARE_EXT_RE + r"))"
-    r"\b",
+_BARE_FILE_PATTERN = (
+    r"(?<![\w/.-])(?:[\w.-]+/)*[\w.-]+\.(?:" + _BARE_EXT_RE + r")\b"
+)
+# Quoted spans: the agent often quotes a knowledge-base source title such as
+# «Резюме.pdf». A filename inside quotes is a mention, not a deliverable
+# reference, so it must not be extracted or stripped from the reply.
+_QUOTED_SPAN_RE = (
+    r"«[^»\n]*»|“[^”\n]*”|„[^“”\n]*[“”]|\"[^\"\n]*\""
+    r"|(?<!\w)'[^'\n]*'(?!\w)"
+)
+_BARE_OR_QUOTED_RE = re.compile(
+    r"(?P<quoted>" + _QUOTED_SPAN_RE + r")"
+    r"|(?P<bare>" + _BARE_FILE_PATTERN + r")",
     re.IGNORECASE,
 )
 # "Файл: moon.jpg" / "File: moon.jpg" — the delivery label the system prompt
@@ -257,7 +266,11 @@ def _extract_file_references(text: str) -> list[str]:
     refs = [m.group(2) for m in MARKDOWN_FILE_LINK_RE.finditer(text)]
     refs += [m.group(1) for m in MEDIA_DIRECTIVE_RE.finditer(text)]
     refs += [m.group(1) for m in FILE_LABEL_RE.finditer(text)]
-    refs += [m.group(1) for m in BARE_FILE_RE.finditer(text)]
+    refs += [
+        m.group("bare")
+        for m in _BARE_OR_QUOTED_RE.finditer(text)
+        if m.group("bare")
+    ]
     # A label like "Файл: moon.jpg" is also matched by the bare-name pattern;
     # keep the first occurrence so each reference is reported once.
     return list(dict.fromkeys(refs))
@@ -274,7 +287,9 @@ def _strip_file_references(text: str) -> str:
     text = MARKDOWN_FILE_LINK_RE.sub(r"\1", text)
     text = MEDIA_DIRECTIVE_RE.sub("", text)
     text = FILE_LABEL_RE.sub("", text)
-    text = BARE_FILE_RE.sub("", text)
+    text = _BARE_OR_QUOTED_RE.sub(
+        lambda m: m.group("quoted") or "", text
+    )
     # Dropping a trailing "Файл: <name>" line can leave blank lines behind;
     # collapse them so the reply ends cleanly.
     text = re.sub(r"\n{3,}", "\n\n", text)

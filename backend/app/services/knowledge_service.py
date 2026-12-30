@@ -192,6 +192,17 @@ def _title_from_content(content: str) -> str:
     return "Заметка"
 
 
+def _display_title(item) -> str:
+    """Return a non-empty title for prompts and source chips."""
+    title = (item.title or "").strip()
+    if title:
+        return title
+    filename = (item.filename or "").strip()
+    if filename:
+        return filename
+    return _title_from_content(item.content)
+
+
 def _snippet(text: str, tokens: list[str], width: int = 180) -> str:
     text = (text or "").strip()
     if not text:
@@ -379,7 +390,7 @@ class KnowledgeService:
             return None, DocumentExtraction(
                 ok=False, error="document has no text", error_code="empty"
             )
-        safe_name = Path(filename or "document").name[:255] or "document"
+        safe_name = Path(filename or "document").name.strip()[:255] or "document"
         item_title = (title or "").strip() or safe_name
         item = KnowledgeItem(
             user_id=user.id,
@@ -624,8 +635,9 @@ class KnowledgeService:
             if not text:
                 continue
             label = knowledge_category_label(item.category)
+            title = _display_title(item)
             header = (
-                f"Источник {len(parts) + 1} — «{item.title}» "
+                f"Источник {len(parts) + 1} — «{title}» "
                 f"(категория: {label})"
             )
             block = f"{header}\n{text}"
@@ -641,7 +653,7 @@ class KnowledgeService:
                 sources.append(
                     {
                         "id": str(item.id),
-                        "title": item.title,
+                        "title": title,
                         "category": item.category,
                         "category_label": label,
                         "kind": item.kind,

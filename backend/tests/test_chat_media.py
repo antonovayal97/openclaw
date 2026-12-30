@@ -103,6 +103,18 @@ def test_strip_removes_bare_filename():
     assert _strip_file_references("Сохранено moon.jpg") == "Сохранено"
 
 
+def test_strip_keeps_quoted_source_title():
+    # The agent quotes a knowledge-base source title like «Резюме.pdf».
+    # That is a mention, not a generated file, so it must stay in the reply.
+    text = "Аял, вот сжатая версия твоего резюме по «Резюме.pdf»."
+    assert _strip_file_references(text) == text
+
+
+def test_extract_ignores_quoted_source_title():
+    assert _extract_file_references("по «Резюме.pdf»") == []
+    assert _extract_file_references('по "Резюме.pdf"') == []
+
+
 def test_strip_keeps_agent_config_files():
     text = "В хранилище: `AGENTS.md` и `SOUL.md`."
     assert _strip_file_references(text) == text
