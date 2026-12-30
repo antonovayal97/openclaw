@@ -100,7 +100,7 @@ h2, h3, p { margin: 0; }
   flex-direction: column;
   height: 100vh;
   height: 100dvh;
-  height: var(--tg-viewport-stable-height, 100dvh);
+  height: min(var(--tg-viewport-stable-height, 100dvh), 100dvh);
   overflow: hidden;
 }
 
