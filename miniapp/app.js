@@ -17,6 +17,12 @@ const state = {
   knowledge: [],
   knowledgeCategory: "",
   knowledgeSearch: [],
+  knowledgeSearchQuery: "",
+  knowledgeLoaded: false,
+  knowledgeContent: {},
+  knowledgeEditingId: null,
+  knowledgeUploading: false,
+  knowledgeAddMode: "note",
   attachment: null,
   sending: false,
   generatingImage: false,
@@ -59,6 +65,14 @@ function formatBytes(bytes) {
   if (n < 1024) return n + " Б";
   if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " КБ";
   return (n / (1024 * 1024)).toFixed(1) + " МБ";
+}
+
+function pluralRu(n, one, few, many) {
+  const mod10 = Math.abs(n) % 10;
+  const mod100 = Math.abs(n) % 100;
+  if (mod10 === 1 && mod100 !== 11) return one;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+  return many;
 }
 
 function $(id) {
@@ -1435,30 +1449,240 @@ async function onRemindersListClick(event) {
 }
 
 
+function knowledgeKindLabel(kind) {
+  return kind === "document" ? "Документ" : "Заметка";
+}
+
+function updateKnowledgeScopeHint() {
+  const el = $("kb-scope-hint");
+  if (!el) return;
+  if (state.knowledgeCategory) {
+    el.textContent =
+      "Поиск и вопрос учитывают категорию «" +
+      knowledgeCategoryLabel(state.knowledgeCategory) +
+      "».";
+    el.classList.remove("hidden");
+  } else {
+    el.textContent = "";
+    el.classList.add("hidden");
+  }
+}
+
+function updateKnowledgeCount(count) {
+  const el = $("kb-count");
+  if (!el) return;
+  if (!count) {
+    el.textContent = "";
+    return;
+  }
+  el.textContent =
+    count + " " + pluralRu(count, "материал", "материала", "материалов");
+}
+
+function renderKnowledgeLoading() {
+  const list = $("kb-list");
+  if (!list) return;
+  list.innerHTML = "";
+  const loading = document.createElement("div");
+  loading.className = "kb-loading";
+  loading.innerHTML =
+    '<span class="kb-spinner" aria-hidden="true"></span> Загружаю материалы…';
+  list.appendChild(loading);
+}
+
 async function loadKnowledge() {
+  if (!state.knowledgeLoaded) renderKnowledgeLoading();
   const qs = state.knowledgeCategory
     ? "?category=" + encodeURIComponent(state.knowledgeCategory)
     : "";
-  const data = await api("/knowledge" + qs);
-  state.knowledge = (data && data.items) || [];
-  renderKnowledge();
+  try {
+    const data = await api("/knowledge" + qs);
+    state.knowledge = (data && data.items) || [];
+    state.knowledgeLoaded = true;
+    state.knowledgeContent = {};
+    renderKnowledge();
+    updateKnowledgeScopeHint();
+  } catch (err) {
+    if (!state.knowledgeLoaded) {
+      const list = $("kb-list");
+      if (list) {
+        list.innerHTML = "";
+        const empty = document.createElement("div");
+        empty.className = "empty-state";
+        empty.textContent = "Не удалось загрузить материалы.";
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.className = "btn";
+        retry.setAttribute("data-action", "retry-load");
+        retry.textContent = "Повторить";
+        empty.appendChild(retry);
+        list.appendChild(empty);
+      }
+    }
+    throw err;
+  }
+}
+
+function createKnowledgeEmptyState() {
+  const empty = document.createElement("div");
+  empty.className = "empty-state";
+  if (state.knowledgeCategory) {
+    empty.textContent =
+      "В категории «" +
+      knowledgeCategoryLabel(state.knowledgeCategory) +
+      "» пока нет материалов.";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn";
+    btn.setAttribute("data-action", "reset-filter");
+    btn.textContent = "Показать все материалы";
+    empty.appendChild(btn);
+  } else {
+    empty.textContent =
+      "База знаний пуста. Добавьте заметку или загрузите документ.";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn primary";
+    btn.setAttribute("data-action", "add-note");
+    btn.textContent = "📝 Создать заметку";
+    empty.appendChild(btn);
+  }
+  return empty;
 }
 
 function renderKnowledge() {
   const list = $("kb-list");
   if (!list) return;
   list.innerHTML = "";
+  updateKnowledgeCount(state.knowledge.length);
   if (!state.knowledge.length) {
-    const empty = document.createElement("div");
-    empty.className = "empty-state";
-    empty.textContent = "База знаний пуста. Добавьте заметку или загрузите документ.";
-    list.appendChild(empty);
+    list.appendChild(createKnowledgeEmptyState());
     return;
   }
   for (const item of state.knowledge) {
+    list.appendChild(renderKnowledgeCard(item));
+  }
+}
+
+function renderKnowledgeCard(item) {
+  const card = document.createElement("div");
+  card.className = "kb-card";
+  card.setAttribute("data-id", item.id);
+
+  const head = document.createElement("div");
+  head.className = "kb-head";
+  const icon = document.createElement("span");
+  icon.className = "kb-icon";
+  icon.textContent = item.kind === "document" ? "📄" : "📝";
+  const title = document.createElement("div");
+  title.className = "kb-title";
+  title.textContent = item.title || "Без названия";
+  const badge = document.createElement("span");
+  badge.className = "badge kb-badge";
+  badge.textContent = knowledgeCategoryLabel(item.category);
+  head.append(icon, title, badge);
+  card.appendChild(head);
+
+  if (item.preview) {
+    const preview = document.createElement("div");
+    preview.className = "kb-preview";
+    preview.textContent = item.preview;
+    card.appendChild(preview);
+  }
+
+  const meta = document.createElement("div");
+  meta.className = "task-meta";
+  const parts = [knowledgeKindLabel(item.kind)];
+  if (item.filename) parts.push(item.filename);
+  if (item.size_bytes) parts.push(formatBytes(item.size_bytes));
+  parts.push(fmtDate(item.updated_at || item.created_at));
+  meta.textContent = parts.join(" · ");
+  card.appendChild(meta);
+
+  const actions = document.createElement("div");
+  actions.className = "task-actions";
+
+  const read = document.createElement("button");
+  read.type = "button";
+  read.className = "task-action";
+  read.setAttribute("data-action", "toggle");
+  read.setAttribute("data-id", item.id);
+  read.setAttribute("aria-expanded", "false");
+  read.textContent = "📖 Читать";
+  actions.appendChild(read);
+
+  if (item.kind !== "document") {
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "task-action";
+    edit.setAttribute("data-action", "edit");
+    edit.setAttribute("data-id", item.id);
+    edit.textContent = "✏️ Изменить";
+    actions.appendChild(edit);
+  }
+
+  const del = document.createElement("button");
+  del.type = "button";
+  del.className = "task-action danger";
+  del.setAttribute("data-action", "delete");
+  del.setAttribute("data-id", item.id);
+  del.textContent = "🗑 Удалить";
+  actions.appendChild(del);
+
+  card.appendChild(actions);
+  return card;
+}
+
+function updateKnowledgeSearchClear() {
+  const input = $("kb-search-input");
+  const clear = $("kb-search-clear");
+  if (!input || !clear) return;
+  clear.classList.toggle("hidden", !input.value.trim());
+}
+
+function clearKnowledgeSearch() {
+  state.knowledgeSearch = [];
+  state.knowledgeSearchQuery = "";
+  const input = $("kb-search-input");
+  if (input) input.value = "";
+  updateKnowledgeSearchClear();
+  renderKnowledgeSearch();
+}
+
+function renderKnowledgeSearch() {
+  const list = $("kb-search-results");
+  const meta = $("kb-search-meta");
+  if (!list) return;
+  list.innerHTML = "";
+  const q = state.knowledgeSearchQuery || "";
+  if (!q) {
+    if (meta) {
+      meta.textContent = "";
+      meta.classList.add("hidden");
+    }
+    return;
+  }
+  if (!state.knowledgeSearch.length) {
+    if (meta) {
+      meta.textContent = "Ничего не найдено по запросу «" + q + "»";
+      meta.classList.remove("hidden");
+    }
+    const empty = document.createElement("div");
+    empty.className = "kb-empty-inline";
+    empty.textContent = "Попробуйте изменить запрос или выбрать другую категорию.";
+    list.appendChild(empty);
+    return;
+  }
+  if (meta) {
+    meta.textContent = "Найдено: " + state.knowledgeSearch.length;
+    meta.classList.remove("hidden");
+  }
+  for (const hit of state.knowledgeSearch) {
+    const item = hit.item || {};
     const card = document.createElement("div");
-    card.className = "kb-card";
-    card.setAttribute("data-id", item.id);
+    card.className = "kb-card kb-search-card";
+    card.setAttribute("data-id", item.id || "");
+
     const head = document.createElement("div");
     head.className = "kb-head";
     const icon = document.createElement("span");
@@ -1467,69 +1691,96 @@ function renderKnowledge() {
     const title = document.createElement("div");
     title.className = "kb-title";
     title.textContent = item.title || "Без названия";
-    const badge = document.createElement("span");
-    badge.className = "badge kb-badge";
-    badge.textContent = knowledgeCategoryLabel(item.category);
-    head.append(icon, title, badge);
+    head.append(icon, title);
     card.appendChild(head);
-    if (item.preview) {
-      const preview = document.createElement("div");
-      preview.className = "kb-preview";
-      preview.textContent = item.preview;
-      card.appendChild(preview);
+
+    const snippet = document.createElement("div");
+    snippet.className = "kb-preview";
+    snippet.textContent = hit.snippet || "";
+    card.appendChild(snippet);
+
+    const metaEl = document.createElement("div");
+    metaEl.className = "task-meta";
+    metaEl.textContent =
+      knowledgeCategoryLabel(item.category) +
+      " · " +
+      fmtDate(item.updated_at || item.created_at);
+    card.appendChild(metaEl);
+
+    if (item.id) {
+      const actions = document.createElement("div");
+      actions.className = "task-actions";
+      const read = document.createElement("button");
+      read.type = "button";
+      read.className = "task-action";
+      read.setAttribute("data-action", "toggle");
+      read.setAttribute("data-id", item.id);
+      read.setAttribute("aria-expanded", "false");
+      read.textContent = "📖 Читать";
+      actions.appendChild(read);
+      card.appendChild(actions);
     }
-    const meta = document.createElement("div");
-    meta.className = "task-meta";
-    const parts = [];
-    if (item.filename) parts.push(item.filename);
-    if (item.size_bytes) parts.push(formatBytes(item.size_bytes));
-    parts.push(fmtDate(item.updated_at || item.created_at));
-    meta.textContent = parts.join(" · ");
-    card.appendChild(meta);
-    const actions = document.createElement("div");
-    actions.className = "task-actions";
-    const del = document.createElement("button");
-    del.type = "button";
-    del.className = "task-action danger";
-    del.setAttribute("data-action", "delete");
-    del.setAttribute("data-id", item.id);
-    del.textContent = "🗑 Удалить";
-    actions.appendChild(del);
-    card.appendChild(actions);
     list.appendChild(card);
   }
 }
 
-function renderKnowledgeSearch() {
-  const list = $("kb-search-results");
-  if (!list) return;
-  list.innerHTML = "";
-  if (!state.knowledgeSearch.length) {
-    const empty = document.createElement("div");
-    empty.className = "muted small";
-    empty.textContent = "Ничего не найдено.";
-    list.appendChild(empty);
+async function runKnowledgeSearch(queryOverride) {
+  const input = $("kb-search-input");
+  const q =
+    queryOverride != null
+      ? String(queryOverride).trim()
+      : input
+        ? input.value.trim()
+        : "";
+  const meta = $("kb-search-meta");
+  const results = $("kb-search-results");
+  const form = $("kb-search-form");
+  const btn = form ? form.querySelector('button[type="submit"]') : null;
+  if (!q) {
+    state.knowledgeSearch = [];
+    state.knowledgeSearchQuery = "";
+    renderKnowledgeSearch();
     return;
   }
-  for (const hit of state.knowledgeSearch) {
-    const item = hit.item || {};
-    const card = document.createElement("div");
-    card.className = "kb-card";
-    const title = document.createElement("div");
-    title.className = "kb-title";
-    title.textContent = item.title || "Без названия";
-    const snippet = document.createElement("div");
-    snippet.className = "kb-preview";
-    snippet.textContent = hit.snippet || "";
-    const meta = document.createElement("div");
-    meta.className = "task-meta";
-    meta.textContent =
-      knowledgeCategoryLabel(item.category) +
-      " · " +
-      fmtDate(item.updated_at || item.created_at);
-    card.append(title, snippet, meta);
-    list.appendChild(card);
+  state.knowledgeSearchQuery = q;
+  if (btn) btn.disabled = true;
+  if (meta) {
+    meta.textContent = "Ищу…";
+    meta.classList.remove("hidden");
   }
+  if (results) {
+    results.innerHTML = "";
+    const loading = document.createElement("div");
+    loading.className = "kb-loading";
+    loading.innerHTML =
+      '<span class="kb-spinner" aria-hidden="true"></span> Ищу по материалам…';
+    results.appendChild(loading);
+  }
+  const params = new URLSearchParams({ q: q, limit: "10" });
+  if (state.knowledgeCategory) params.set("category", state.knowledgeCategory);
+  try {
+    const data = await api("/knowledge/search?" + params.toString());
+    state.knowledgeSearch = (data && data.results) || [];
+    renderKnowledgeSearch();
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    state.knowledgeSearch = [];
+    renderKnowledgeSearch();
+    if (meta) {
+      meta.textContent = (err && err.message) || "Ошибка поиска";
+      meta.classList.remove("hidden");
+    }
+    toast((err && err.message) || "Ошибка поиска", "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function clearKnowledgeAnswer() {
+  const el = $("kb-answer");
+  if (!el) return;
+  el.innerHTML = "";
+  el.classList.add("hidden");
 }
 
 function renderKnowledgeAnswer(data) {
@@ -1537,6 +1788,21 @@ function renderKnowledgeAnswer(data) {
   if (!el) return;
   el.innerHTML = "";
   el.classList.remove("hidden");
+
+  const head = document.createElement("div");
+  head.className = "kb-answer-head";
+  const label = document.createElement("span");
+  label.className = "kb-answer-label";
+  label.textContent = data && data.ok ? "💡 Ответ" : "⚠️ Ошибка";
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.className = "kb-answer-clear";
+  clear.setAttribute("data-action", "clear-answer");
+  clear.setAttribute("aria-label", "Скрыть ответ");
+  clear.textContent = "✕";
+  head.append(label, clear);
+  el.appendChild(head);
+
   if (!data || !data.ok) {
     const err = document.createElement("div");
     err.className = "kb-answer-error";
@@ -1557,8 +1823,12 @@ function renderKnowledgeAnswer(data) {
     const list = document.createElement("div");
     list.className = "kb-sources";
     for (const s of sources) {
-      const chip = document.createElement("span");
+      const chip = document.createElement("button");
+      chip.type = "button";
       chip.className = "kb-source";
+      chip.setAttribute("data-action", "open-item");
+      chip.setAttribute("data-id", s.id || "");
+      if (s.snippet) chip.title = s.snippet;
       chip.textContent = "📄 " + (s.title || "Материал");
       list.appendChild(chip);
     }
@@ -1566,23 +1836,297 @@ function renderKnowledgeAnswer(data) {
   }
 }
 
-async function onKnowledgeListClick(event) {
-  const btn = event.target.closest("button[data-action='delete']");
-  if (!btn) return;
+async function toggleKnowledgeContent(btn) {
+  const card = btn.closest(".kb-card");
   const id = btn.getAttribute("data-id");
-  if (!id) return;
-  const ok = await confirmDialog("Удалить материал из базы знаний?");
-  if (!ok) return;
+  if (!card || !id) return;
+  const existing = card.querySelector(".kb-full");
+  if (existing) {
+    existing.remove();
+    card.classList.remove("expanded");
+    btn.textContent = "📖 Читать";
+    btn.setAttribute("aria-expanded", "false");
+    return;
+  }
+  const original = btn.textContent;
+  let loaded = false;
   btn.disabled = true;
+  btn.textContent = "Загружаю…";
   try {
-    await api("/knowledge/" + encodeURIComponent(id), { method: "DELETE" });
-    toast("Материал удалён");
-    haptic("success");
-    await loadKnowledge();
+    let content = state.knowledgeContent[id];
+    if (content == null) {
+      const data = await api("/knowledge/" + encodeURIComponent(id));
+      content = (data && data.item && data.item.content) || "";
+      state.knowledgeContent[id] = content;
+    }
+    const full = document.createElement("div");
+    full.className = "kb-full";
+    full.textContent = content || "Текст материала недоступен.";
+    const actions = card.querySelector(".task-actions");
+    if (actions) card.insertBefore(full, actions);
+    else card.appendChild(full);
+    card.classList.add("expanded");
+    btn.textContent = "📖 Свернуть";
+    btn.setAttribute("aria-expanded", "true");
+    loaded = true;
   } catch (err) {
     if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
-    toast((err && err.message) || "Не удалось удалить материал", "error");
+    toast((err && err.message) || "Не удалось загрузить материал", "error");
+  } finally {
     btn.disabled = false;
+    if (!loaded) btn.textContent = original;
+  }
+}
+
+function findKnowledgeCard(id) {
+  const cards = document.querySelectorAll("#kb-list .kb-card");
+  for (const c of cards) {
+    if (c.getAttribute("data-id") === id) return c;
+  }
+  return null;
+}
+
+async function openKnowledgeItem(id) {
+  if (!id) return;
+  let card = findKnowledgeCard(id);
+  if (!card) {
+    try {
+      await loadKnowledge();
+    } catch (err) {
+      handleLoadError(err);
+      return;
+    }
+    card = findKnowledgeCard(id);
+  }
+  if (!card) {
+    toast("Материал не найден в текущем списке", "error");
+    return;
+  }
+  card.scrollIntoView({ behavior: "smooth", block: "center" });
+  const btn = card.querySelector('button[data-action="toggle"]');
+  if (btn && btn.getAttribute("aria-expanded") !== "true") {
+    await toggleKnowledgeContent(btn);
+  }
+}
+
+async function refreshKnowledgeViews() {
+  try {
+    await loadKnowledge();
+  } catch (err) {
+    handleLoadError(err);
+    return;
+  }
+  if (state.knowledgeSearchQuery) {
+    await runKnowledgeSearch(state.knowledgeSearchQuery);
+  }
+}
+
+async function onKnowledgeListClick(event) {
+  const btn = event.target.closest("button[data-action]");
+  if (!btn) return;
+  const action = btn.getAttribute("data-action");
+  const id = btn.getAttribute("data-id");
+
+  if (action === "toggle") {
+    await toggleKnowledgeContent(btn);
+    return;
+  }
+  if (action === "reset-filter") {
+    const allChip = document.querySelector('#kb-filters .chip[data-category=""]');
+    if (allChip) allChip.click();
+    return;
+  }
+  if (action === "add-note") {
+    openKnowledgeAddModal("note");
+    return;
+  }
+  if (action === "retry-load") {
+    loadKnowledge().catch(handleLoadError);
+    return;
+  }
+  if (action === "edit") {
+    if (!id) return;
+    btn.disabled = true;
+    try {
+      const data = await api("/knowledge/" + encodeURIComponent(id));
+      const item = data && data.item;
+      if (!item) throw new Error("Материал не найден");
+      openKnowledgeAddModal("note", item);
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+      toast((err && err.message) || "Не удалось открыть заметку", "error");
+    } finally {
+      btn.disabled = false;
+    }
+    return;
+  }
+  if (action === "delete") {
+    if (!id) return;
+    const card = btn.closest(".kb-card");
+    const titleEl = card ? card.querySelector(".kb-title") : null;
+    const title = titleEl ? titleEl.textContent.trim() : "";
+    const ok = await confirmDialog(
+      title
+        ? "Удалить «" + title + "» из базы знаний?"
+        : "Удалить материал из базы знаний?"
+    );
+    if (!ok) return;
+    btn.disabled = true;
+    try {
+      await api("/knowledge/" + encodeURIComponent(id), { method: "DELETE" });
+      delete state.knowledgeContent[id];
+      toast("Материал удалён");
+      haptic("success");
+      await refreshKnowledgeViews();
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+      toast((err && err.message) || "Не удалось удалить материал", "error");
+      btn.disabled = false;
+    }
+  }
+}
+
+function renderKnowledgeFileInfo() {
+  const input = $("kb-file-input");
+  const info = $("kb-file-info");
+  if (!info) return;
+  const file = input && input.files && input.files[0];
+  if (!file) {
+    info.textContent = "";
+    info.classList.add("hidden");
+    info.classList.remove("error");
+    return;
+  }
+  const maxMb = Number(
+    (state.me && state.me.limits && state.me.limits.max_upload_mb) || 20
+  );
+  const tooBig = file.size > maxMb * 1024 * 1024;
+  info.textContent =
+    "📎 " +
+    file.name +
+    " · " +
+    formatBytes(file.size) +
+    (tooBig ? " — больше " + maxMb + " МБ" : "");
+  info.classList.remove("hidden");
+  info.classList.toggle("error", tooBig);
+}
+
+function updateKnowledgeNoteCounter() {
+  const contentEl = $("kb-note-content");
+  const counter = $("kb-note-counter");
+  if (!contentEl || !counter) return;
+  const len = contentEl.value.length;
+  counter.textContent =
+    len + " " + pluralRu(len, "символ", "символа", "символов");
+}
+
+function setKnowledgeToolMode(mode) {
+  const isAsk = mode === "ask";
+  const searchTab = $("kb-mode-search");
+  const askTab = $("kb-mode-ask");
+  const searchPanel = $("kb-panel-search");
+  const askPanel = $("kb-panel-ask");
+  if (searchTab) {
+    searchTab.classList.toggle("active", !isAsk);
+    searchTab.setAttribute("aria-selected", !isAsk ? "true" : "false");
+  }
+  if (askTab) {
+    askTab.classList.toggle("active", isAsk);
+    askTab.setAttribute("aria-selected", isAsk ? "true" : "false");
+  }
+  if (searchPanel) searchPanel.classList.toggle("hidden", isAsk);
+  if (askPanel) askPanel.classList.toggle("hidden", !isAsk);
+}
+
+function setKnowledgeAddMode(mode) {
+  state.knowledgeAddMode = mode === "doc" ? "doc" : "note";
+  const isNote = state.knowledgeAddMode === "note";
+  const noteTab = $("kb-add-tab-note");
+  const docTab = $("kb-add-tab-doc");
+  const notePanel = $("kb-add-panel-note");
+  const docPanel = $("kb-add-panel-doc");
+  if (noteTab) {
+    noteTab.classList.toggle("active", isNote);
+    noteTab.setAttribute("aria-selected", isNote ? "true" : "false");
+  }
+  if (docTab) {
+    docTab.classList.toggle("active", !isNote);
+    docTab.setAttribute("aria-selected", !isNote ? "true" : "false");
+  }
+  if (notePanel) notePanel.classList.toggle("hidden", !isNote);
+  if (docPanel) docPanel.classList.toggle("hidden", isNote);
+}
+
+function openKnowledgeAddModal(mode, item) {
+  const editing = Boolean(item && item.id);
+  state.knowledgeEditingId = editing ? item.id : null;
+  setKnowledgeAddMode(editing ? "note" : mode || "note");
+
+  const titleEl = $("kb-add-title");
+  const tabs = $("kb-add-tabs");
+  const noteTitle = $("kb-note-title");
+  const noteContent = $("kb-note-content");
+  const noteCategory = $("kb-note-category");
+  const uploadCategory = $("kb-upload-category");
+  const fileInput = $("kb-file-input");
+  const uploadStatus = $("kb-upload-status");
+  const noteForm = $("kb-note-form");
+  const noteSubmit = noteForm
+    ? noteForm.querySelector('button[type="submit"]')
+    : null;
+
+  if (titleEl) {
+    titleEl.textContent = editing ? "Редактировать заметку" : "Добавить в базу";
+  }
+  if (tabs) tabs.classList.toggle("hidden", editing);
+  if (noteTitle) noteTitle.value = editing ? item.title || "" : "";
+  if (noteContent) noteContent.value = editing ? item.content || "" : "";
+  if (noteCategory) {
+    noteCategory.value = editing
+      ? item.category || "personal"
+      : state.knowledgeCategory || "personal";
+  }
+  if (uploadCategory) {
+    uploadCategory.value = state.knowledgeCategory || "personal";
+  }
+  if (noteSubmit) {
+    noteSubmit.textContent = editing
+      ? "Сохранить изменения"
+      : "Сохранить заметку";
+  }
+  if (fileInput) fileInput.value = "";
+  if (uploadStatus) uploadStatus.textContent = "";
+  renderKnowledgeFileInfo();
+  updateKnowledgeNoteCounter();
+
+  const modal = $("kb-add-modal");
+  if (modal) modal.classList.remove("hidden");
+  const tg = state.tg;
+  if (tg && tg.BackButton && typeof tg.BackButton.show === "function") {
+    try {
+      tg.BackButton.show();
+    } catch (err) {
+      /* ignore */
+    }
+  }
+  haptic("light");
+  if (!editing && state.knowledgeAddMode === "note" && noteTitle) {
+    setTimeout(() => noteTitle.focus(), 120);
+  }
+}
+
+function closeKnowledgeAddModal() {
+  if (state.knowledgeUploading) return;
+  const modal = $("kb-add-modal");
+  if (modal) modal.classList.add("hidden");
+  state.knowledgeEditingId = null;
+  const tg = state.tg;
+  if (tg && tg.BackButton && typeof tg.BackButton.hide === "function") {
+    try {
+      tg.BackButton.hide();
+    } catch (err) {
+      /* ignore */
+    }
   }
 }
 
@@ -1595,28 +2139,48 @@ async function onKnowledgeNoteSubmit(event) {
   const content = contentEl ? contentEl.value.trim() : "";
   if (!content) {
     toast("Введите текст заметки", "error");
+    if (contentEl) contentEl.focus();
     return;
   }
-  if (btn) btn.disabled = true;
+  const editingId = state.knowledgeEditingId;
+  const originalText = btn ? btn.textContent : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Сохраняю…";
+  }
   try {
-    await api("/knowledge/notes", {
-      method: "POST",
-      json: {
-        title: titleEl ? titleEl.value.trim() : "",
-        content: content,
-        category: categoryEl ? categoryEl.value : "personal",
-      },
-    });
-    if (titleEl) titleEl.value = "";
-    if (contentEl) contentEl.value = "";
-    toast("Заметка сохранена");
+    const payload = {
+      title: titleEl ? titleEl.value.trim() : "",
+      content: content,
+      category: categoryEl ? categoryEl.value : "personal",
+    };
+    if (editingId) {
+      await api("/knowledge/" + encodeURIComponent(editingId), {
+        method: "PATCH",
+        json: payload,
+      });
+      toast("Заметка обновлена");
+    } else {
+      await api("/knowledge/notes", { method: "POST", json: payload });
+      toast("Заметка сохранена");
+    }
     haptic("success");
-    await loadKnowledge();
+    closeKnowledgeAddModal();
+    await refreshKnowledgeViews();
   } catch (err) {
     if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
-    toast((err && err.message) || "Не удалось сохранить заметку", "error");
+    toast(
+      (err && err.message) ||
+        (editingId
+          ? "Не удалось обновить заметку"
+          : "Не удалось сохранить заметку"),
+      "error"
+    );
   } finally {
-    if (btn) btn.disabled = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = originalText;
+    }
   }
 }
 
@@ -1638,8 +2202,16 @@ async function onKnowledgeUploadSubmit(event) {
     toast("Файл больше " + maxMb + " МБ", "error");
     return;
   }
-  if (btn) btn.disabled = true;
-  if (status) status.textContent = "Загружаю и обрабатываю…";
+  const originalText = btn ? btn.textContent : "";
+  state.knowledgeUploading = true;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Загружаю…";
+  }
+  if (status) {
+    status.innerHTML =
+      '<span class="kb-spinner" aria-hidden="true"></span> Загружаю и обрабатываю…';
+  }
   try {
     const dataUrl = await readFileAsDataURL(file);
     const comma = dataUrl.indexOf(",");
@@ -1655,41 +2227,32 @@ async function onKnowledgeUploadSubmit(event) {
     });
     if (status) status.textContent = "";
     if (input) input.value = "";
+    renderKnowledgeFileInfo();
     toast(
       data && data.truncated
         ? "Документ загружен (текст обрезан)"
         : "Документ добавлен в базу знаний"
     );
     haptic("success");
-    await loadKnowledge();
+    state.knowledgeUploading = false;
+    closeKnowledgeAddModal();
+    await refreshKnowledgeViews();
   } catch (err) {
     if (status) status.textContent = "";
     if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
     toast((err && err.message) || "Не удалось загрузить документ", "error");
   } finally {
-    if (btn) btn.disabled = false;
+    state.knowledgeUploading = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = originalText;
+    }
   }
 }
 
 async function onKnowledgeSearchSubmit(event) {
   event.preventDefault();
-  const input = $("kb-search-input");
-  const q = input ? input.value.trim() : "";
-  if (!q) {
-    state.knowledgeSearch = [];
-    renderKnowledgeSearch();
-    return;
-  }
-  const params = new URLSearchParams({ q: q, limit: "10" });
-  if (state.knowledgeCategory) params.set("category", state.knowledgeCategory);
-  try {
-    const data = await api("/knowledge/search?" + params.toString());
-    state.knowledgeSearch = (data && data.results) || [];
-    renderKnowledgeSearch();
-  } catch (err) {
-    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
-    toast((err && err.message) || "Ошибка поиска", "error");
-  }
+  await runKnowledgeSearch();
 }
 
 async function onKnowledgeAskSubmit(event) {
@@ -1699,16 +2262,22 @@ async function onKnowledgeAskSubmit(event) {
   const question = input ? input.value.trim() : "";
   if (!question) {
     toast("Введите вопрос", "error");
+    if (input) input.focus();
     return;
   }
-  if (btn) btn.disabled = true;
+  const originalText = btn ? btn.textContent : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Спрашиваю…";
+  }
   const answerEl = $("kb-answer");
   if (answerEl) {
     answerEl.classList.remove("hidden");
     answerEl.innerHTML = "";
     const loading = document.createElement("div");
-    loading.className = "muted small";
-    loading.textContent = "Ищу ответ в ваших материалах…";
+    loading.className = "kb-loading";
+    loading.innerHTML =
+      '<span class="kb-spinner" aria-hidden="true"></span> Ищу ответ в ваших материалах…';
     answerEl.appendChild(loading);
   }
   try {
@@ -1723,7 +2292,10 @@ async function onKnowledgeAskSubmit(event) {
       error: (err && err.message) || "Не удалось получить ответ",
     });
   } finally {
-    if (btn) btn.disabled = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = originalText;
+    }
   }
 }
 
@@ -2206,6 +2778,11 @@ function bindEvents() {
   }
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
+    const kbAddModal = $("kb-add-modal");
+    if (kbAddModal && !kbAddModal.classList.contains("hidden")) {
+      closeKnowledgeAddModal();
+      return;
+    }
     const renameModal = $("chat-rename-modal");
     if (renameModal && !renameModal.classList.contains("hidden")) {
       closeRenameChatModal();
@@ -2257,11 +2834,20 @@ function bindEvents() {
         c.classList.toggle("active", active);
         c.setAttribute("aria-pressed", active ? "true" : "false");
       });
+      updateKnowledgeScopeHint();
+      clearKnowledgeAnswer();
       loadKnowledge().catch(handleLoadError);
+      if (state.knowledgeSearchQuery) {
+        runKnowledgeSearch(state.knowledgeSearchQuery);
+      }
     });
   }
   const kbList = $("kb-list");
   if (kbList) kbList.addEventListener("click", onKnowledgeListClick);
+  const kbSearchResults = $("kb-search-results");
+  if (kbSearchResults) {
+    kbSearchResults.addEventListener("click", onKnowledgeListClick);
+  }
   const kbNoteForm = $("kb-note-form");
   if (kbNoteForm) kbNoteForm.addEventListener("submit", onKnowledgeNoteSubmit);
   const kbUploadForm = $("kb-upload-form");
@@ -2270,6 +2856,80 @@ function bindEvents() {
   if (kbSearchForm) kbSearchForm.addEventListener("submit", onKnowledgeSearchSubmit);
   const kbAskForm = $("kb-ask-form");
   if (kbAskForm) kbAskForm.addEventListener("submit", onKnowledgeAskSubmit);
+
+  const kbModeTabs = $("kb-mode-tabs");
+  if (kbModeTabs) {
+    kbModeTabs.addEventListener("click", (event) => {
+      const btn = event.target.closest("button[data-kb-mode]");
+      if (!btn) return;
+      setKnowledgeToolMode(btn.getAttribute("data-kb-mode"));
+      haptic("light");
+    });
+  }
+  const kbSearchInput = $("kb-search-input");
+  if (kbSearchInput) {
+    const onSearchInput = () => {
+      updateKnowledgeSearchClear();
+      if (!kbSearchInput.value.trim() && state.knowledgeSearchQuery) {
+        clearKnowledgeSearch();
+      }
+    };
+    kbSearchInput.addEventListener("input", onSearchInput);
+    kbSearchInput.addEventListener("search", onSearchInput);
+  }
+  const kbSearchClear = $("kb-search-clear");
+  if (kbSearchClear) {
+    kbSearchClear.addEventListener("click", () => {
+      clearKnowledgeSearch();
+      if (kbSearchInput) kbSearchInput.focus();
+      haptic("light");
+    });
+  }
+  const kbAnswer = $("kb-answer");
+  if (kbAnswer) {
+    kbAnswer.addEventListener("click", (event) => {
+      const btn = event.target.closest("button[data-action]");
+      if (!btn) return;
+      const action = btn.getAttribute("data-action");
+      if (action === "clear-answer") {
+        clearKnowledgeAnswer();
+        return;
+      }
+      if (action === "open-item") {
+        openKnowledgeItem(btn.getAttribute("data-id"));
+      }
+    });
+  }
+  const kbAddNoteOpen = $("kb-add-note-open");
+  if (kbAddNoteOpen) {
+    kbAddNoteOpen.addEventListener("click", () => openKnowledgeAddModal("note"));
+  }
+  const kbAddDocOpen = $("kb-add-doc-open");
+  if (kbAddDocOpen) {
+    kbAddDocOpen.addEventListener("click", () => openKnowledgeAddModal("doc"));
+  }
+  const kbAddClose = $("kb-add-close");
+  if (kbAddClose) kbAddClose.addEventListener("click", closeKnowledgeAddModal);
+  const kbAddModal = $("kb-add-modal");
+  if (kbAddModal) {
+    kbAddModal.addEventListener("click", (event) => {
+      if (event.target === kbAddModal) closeKnowledgeAddModal();
+    });
+  }
+  const kbAddTabNote = $("kb-add-tab-note");
+  if (kbAddTabNote) {
+    kbAddTabNote.addEventListener("click", () => setKnowledgeAddMode("note"));
+  }
+  const kbAddTabDoc = $("kb-add-tab-doc");
+  if (kbAddTabDoc) {
+    kbAddTabDoc.addEventListener("click", () => setKnowledgeAddMode("doc"));
+  }
+  const kbFileInput = $("kb-file-input");
+  if (kbFileInput) kbFileInput.addEventListener("change", renderKnowledgeFileInfo);
+  const kbNoteContent = $("kb-note-content");
+  if (kbNoteContent) {
+    kbNoteContent.addEventListener("input", updateKnowledgeNoteCounter);
+  }
 
   const plansList = $("plans-list");
   if (plansList) plansList.addEventListener("click", onPlansClick);
@@ -2397,6 +3057,11 @@ function init() {
     }
     if (tg.BackButton && typeof tg.BackButton.onClick === "function") {
       tg.BackButton.onClick(() => {
+        const kbAddModal = $("kb-add-modal");
+        if (kbAddModal && !kbAddModal.classList.contains("hidden")) {
+          closeKnowledgeAddModal();
+          return;
+        }
         const modal = $("gen-modal");
         if (modal && !modal.classList.contains("hidden")) closeGenModal();
       });

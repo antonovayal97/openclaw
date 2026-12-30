@@ -72,24 +72,42 @@
       </section>
 
       <section id="tab-knowledge" class="section">
-        <div class="card form-card">
-          <h3>🔎 Поиск по базе знаний</h3>
-          <form id="kb-search-form" class="kb-search" autocomplete="off">
-            <input id="kb-search-input" type="search" placeholder="Например: условия договора" aria-label="Поиск по базе знаний">
-            <button class="btn primary" type="submit">Найти</button>
-          </form>
-          <div id="kb-search-results" class="list"></div>
+        <div class="kb-actions">
+          <button id="kb-add-note-open" class="btn primary" type="button">📝 Заметка</button>
+          <button id="kb-add-doc-open" class="btn" type="button">📎 Документ</button>
         </div>
 
-        <div class="card form-card">
-          <h3>💬 Спросить по материалам</h3>
-          <form id="kb-ask-form" class="form-card" autocomplete="off">
-            <label class="field">Вопрос
-              <textarea id="kb-ask-input" rows="2" placeholder="Что написано в моих документах о…"></textarea>
-            </label>
-            <button class="btn primary" type="submit">Спросить</button>
-          </form>
-          <div id="kb-answer" class="kb-answer hidden" aria-live="polite"></div>
+        <div class="card form-card kb-tools-card">
+          <div class="chips kb-mode-tabs" id="kb-mode-tabs" role="tablist" aria-label="Поиск или вопрос по базе">
+            <button id="kb-mode-search" class="chip active" type="button" role="tab" data-kb-mode="search" aria-selected="true" aria-controls="kb-panel-search">🔎 Поиск</button>
+            <button id="kb-mode-ask" class="chip" type="button" role="tab" data-kb-mode="ask" aria-selected="false" aria-controls="kb-panel-ask">💬 Спросить</button>
+          </div>
+          <div id="kb-scope-hint" class="kb-scope-hint muted small hidden"></div>
+          <div id="kb-panel-search" class="kb-panel" role="tabpanel" aria-labelledby="kb-mode-search">
+            <form id="kb-search-form" class="kb-search" autocomplete="off">
+              <div class="kb-search-field">
+                <input id="kb-search-input" type="search" placeholder="Например: условия договора" aria-label="Поиск по базе знаний">
+                <button id="kb-search-clear" class="kb-search-clear hidden" type="button" aria-label="Очистить поиск">✕</button>
+              </div>
+              <button class="btn primary" type="submit">Найти</button>
+            </form>
+            <div id="kb-search-meta" class="kb-result-meta hidden" aria-live="polite"></div>
+            <div id="kb-search-results" class="list"></div>
+          </div>
+          <div id="kb-panel-ask" class="kb-panel hidden" role="tabpanel" aria-labelledby="kb-mode-ask">
+            <form id="kb-ask-form" class="form-card kb-ask-form" autocomplete="off">
+              <label class="field">Вопрос
+                <textarea id="kb-ask-input" rows="2" placeholder="Что написано в моих документах о…"></textarea>
+              </label>
+              <button class="btn primary" type="submit">Спросить</button>
+            </form>
+            <div id="kb-answer" class="kb-answer hidden" aria-live="polite"></div>
+          </div>
+        </div>
+
+        <div class="kb-list-head">
+          <h2>Материалы</h2>
+          <span id="kb-count" class="kb-count" aria-live="polite"></span>
         </div>
 
         <div class="chips" id="kb-filters" role="group" aria-label="Категории базы знаний">
@@ -101,36 +119,6 @@
         </div>
 
         <div id="kb-list" class="list"></div>
-
-        <div class="card form-card">
-          <h3>📝 Новая заметка</h3>
-          <form id="kb-note-form" class="form-card" autocomplete="off">
-            <label class="field">Заголовок
-              <input id="kb-note-title" type="text" maxlength="500" placeholder="Необязательно">
-            </label>
-            <label class="field">Текст
-              <textarea id="kb-note-content" rows="4" placeholder="Идея, мысль, конспект…"></textarea>
-            </label>
-            <label class="field">Категория
-              <select id="kb-note-category"></select>
-            </label>
-            <button class="btn primary" type="submit">Сохранить заметку</button>
-          </form>
-        </div>
-
-        <div class="card form-card">
-          <h3>📎 Загрузить документ</h3>
-          <form id="kb-upload-form" class="form-card" autocomplete="off">
-            <label class="field">Файл
-              <input id="kb-file-input" type="file" accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.json,image/*">
-            </label>
-            <label class="field">Категория
-              <select id="kb-upload-category"></select>
-            </label>
-            <div id="kb-upload-status" class="muted small"></div>
-            <button class="btn primary" type="submit">Загрузить</button>
-          </form>
-        </div>
       </section>
 
       <section id="tab-subscription" class="section">
@@ -262,6 +250,48 @@
         </label>
         <button class="btn primary" type="submit">Сохранить</button>
       </form>
+    </div>
+  </div>
+
+  <div id="kb-add-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="kb-add-title">
+    <div class="modal-card">
+      <div class="modal-handle" aria-hidden="true"></div>
+      <div class="modal-head">
+        <h3 id="kb-add-title">Добавить в базу</h3>
+        <button id="kb-add-close" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="chips gen-tabs" id="kb-add-tabs" role="tablist" aria-label="Тип материала">
+        <button id="kb-add-tab-note" class="chip active" type="button" role="tab" aria-selected="true" aria-controls="kb-add-panel-note">📝 Заметка</button>
+        <button id="kb-add-tab-doc" class="chip" type="button" role="tab" aria-selected="false" aria-controls="kb-add-panel-doc">📎 Документ</button>
+      </div>
+      <div id="kb-add-panel-note" class="gen-panel" role="tabpanel" aria-labelledby="kb-add-tab-note">
+        <form id="kb-note-form" class="form-card" autocomplete="off">
+          <label class="field">Заголовок
+            <input id="kb-note-title" type="text" maxlength="500" placeholder="Необязательно">
+          </label>
+          <label class="field">Текст
+            <textarea id="kb-note-content" rows="5" placeholder="Идея, мысль, конспект…"></textarea>
+          </label>
+          <div id="kb-note-counter" class="kb-note-counter muted small">0 символов</div>
+          <label class="field">Категория
+            <select id="kb-note-category"></select>
+          </label>
+          <button class="btn primary" type="submit">Сохранить заметку</button>
+        </form>
+      </div>
+      <div id="kb-add-panel-doc" class="gen-panel hidden" role="tabpanel" aria-labelledby="kb-add-tab-doc">
+        <form id="kb-upload-form" class="form-card" autocomplete="off">
+          <label class="field">Файл
+            <input id="kb-file-input" type="file" accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.json,image/*">
+          </label>
+          <div id="kb-file-info" class="kb-file-info muted small hidden"></div>
+          <label class="field">Категория
+            <select id="kb-upload-category"></select>
+          </label>
+          <div id="kb-upload-status" class="muted small"></div>
+          <button class="btn primary" type="submit">Загрузить</button>
+        </form>
+      </div>
     </div>
   </div>
 
