@@ -240,6 +240,39 @@ async def test_miniapp_tasks_crud(client):
     assert listed, tasks
     assert listed[0].get("title") == "Купить хлеб"
 
+    resp = await client.patch(
+        f"/api/miniapp/tasks/{task_id}",
+        json={
+            "title": "Купить молоко",
+            "priority": "urgent",
+            "due_at_local": "2030-01-03T09:15",
+        },
+        headers=headers,
+    )
+    _assert_ok(resp)
+    updated = _payload_dict(resp.json(), "task")
+    if "title" in updated:
+        assert updated["title"] == "Купить молоко"
+    async with async_session_factory() as fresh:
+        row = (
+            await fresh.execute(select(Task).where(Task.id == uuid.UUID(task_id)))
+        ).scalar_one()
+    assert row.title == "Купить молоко"
+    assert row.priority == "urgent"
+    assert row.due_at is not None
+
+    resp = await client.patch(
+        f"/api/miniapp/tasks/{task_id}",
+        json={"due_at_local": ""},
+        headers=headers,
+    )
+    _assert_ok(resp)
+    async with async_session_factory() as fresh:
+        row = (
+            await fresh.execute(select(Task).where(Task.id == uuid.UUID(task_id)))
+        ).scalar_one()
+    assert row.due_at is None
+
     resp = await client.post(
         f"/api/miniapp/tasks/{task_id}/priority",
         json={"priority": "urgent"},

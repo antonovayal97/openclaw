@@ -28,6 +28,7 @@ from app.schemas.miniapp import (
     ReminderCreateRequest,
     SettingsUpdateRequest,
     TaskCreateRequest,
+    TaskUpdateRequest,
     VideoRequest,
 )
 from app.security import validate_init_data
@@ -41,6 +42,7 @@ from app.services.knowledge_service import (
 from app.services.video_service import duration_bounds
 from app.utils.markdown_format import markdown_to_html
 from app.utils.recurrence import normalize_recurrence
+from app.utils.task_text import normalize_priority
 from app.utils.timeparse import as_utc, get_timezone, is_valid_timezone
 from app.utils.timezones import timezone_catalog
 
@@ -543,6 +545,48 @@ async def create_task(
         priority=payload.priority,
         due_at=due_at,
     )
+    return {"ok": True, "task": _serialize_task(task)}
+
+
+@router.patch("/tasks/{task_id}")
+async def update_task(
+    task_id: str,
+    payload: TaskUpdateRequest,
+    request: Request,
+    user: User = Depends(get_miniapp_user),
+    db: AsyncSession = Depends(get_db),
+):
+    services = get_services(request)
+    title = None
+    if payload.title is not None:
+        title = payload.title.strip()
+        if not title:
+            raise HTTPException(status_code=400, detail="Введите название задачи")
+    priority = None
+    if payload.priority is not None:
+        priority = normalize_priority(payload.priority, default=None)
+        if priority is None:
+            raise HTTPException(status_code=400, detail="Некорректный приоритет")
+    due_at = None
+    clear_due_at = False
+    if payload.due_at_local is not None:
+        if not payload.due_at_local.strip():
+            clear_due_at = True
+        else:
+            due_at = _parse_local_datetime(payload.due_at_local, user.timezone)
+            if due_at is None:
+                raise HTTPException(status_code=400, detail="Некорректная дата")
+    task = await services.tasks.update(
+        db,
+        user,
+        task_id,
+        title=title,
+        priority=priority,
+        due_at=due_at,
+        clear_due_at=clear_due_at,
+    )
+    if task is None:
+        raise HTTPException(status_code=404, detail="Задача не найдена")
     return {"ok": True, "task": _serialize_task(task)}
 
 

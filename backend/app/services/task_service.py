@@ -207,7 +207,7 @@ class TaskService:
                 entry["active"] += 1
         return sorted(groups.values(), key=lambda e: (-e["active"], e["goal"]))
 
-    async def _get_active(
+    async def _get(
         self, db: AsyncSession, user: User, task_id
     ) -> Task | None:
         tid = _parse_uuid(task_id)
@@ -218,10 +218,45 @@ class TaskService:
                 select(Task).where(
                     Task.id == tid,
                     Task.user_id == user.id,
-                    Task.status.in_(_ACTIVE_STATUSES),
                 )
             )
         ).scalar_one_or_none()
+
+    async def _get_active(
+        self, db: AsyncSession, user: User, task_id
+    ) -> Task | None:
+        task = await self._get(db, user, task_id)
+        if task is None or task.status not in _ACTIVE_STATUSES:
+            return None
+        return task
+
+    async def update(
+        self,
+        db: AsyncSession,
+        user: User,
+        task_id,
+        *,
+        title: str | None = None,
+        priority: str | None = None,
+        due_at: datetime | None = None,
+        clear_due_at: bool = False,
+    ) -> Task | None:
+        task = await self._get(db, user, task_id)
+        if task is None:
+            return None
+        if title is not None:
+            clean_title = title.strip()[:500]
+            if clean_title:
+                task.title = clean_title
+        if priority is not None:
+            task.priority = normalize_priority(priority, task.priority)
+        if clear_due_at:
+            task.due_at = None
+        elif due_at is not None:
+            task.due_at = _to_utc(due_at)
+        await db.commit()
+        await db.refresh(task)
+        return task
 
     async def complete(
         self, db: AsyncSession, user: User, task_id

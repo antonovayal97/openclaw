@@ -13,6 +13,7 @@ const state = {
   tasks: [],
   goals: [],
   taskView: "all",
+  taskEditingId: null,
   reminders: [],
   knowledge: [],
   knowledgeCategory: "",
@@ -143,16 +144,42 @@ function fmtPrice(cents, currency) {
   return value + " " + (currency || "EUR");
 }
 
-const PRIORITY_ORDER = ["low", "medium", "high", "urgent"];
-
 function priorityMeta(priority) {
   return PRIORITY_META[priority] || PRIORITY_META.medium;
 }
 
-function nextPriority(priority) {
-  const index = PRIORITY_ORDER.indexOf(priority);
-  if (index < 0) return "medium";
-  return PRIORITY_ORDER[(index + 1) % PRIORITY_ORDER.length];
+// Convert an ISO timestamp to the value format of <input type="datetime-local">
+// in the user's timezone.
+function toLocalInputValue(iso) {
+  if (!iso) return "";
+  const raw = String(iso);
+  const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? raw : raw + "Z";
+  const date = new Date(normalized);
+  if (isNaN(date.getTime())) return "";
+  const tz = (state.me && state.me.user && state.me.user.timezone) || "UTC";
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(date);
+    const map = {};
+    for (const part of parts) map[part.type] = part.value;
+    return (
+      map.year + "-" + map.month + "-" + map.day +
+      "T" + map.hour + ":" + map.minute
+    );
+  } catch (err) {
+    const pad = (n) => String(n).padStart(2, "0");
+    return (
+      date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate()) +
+      "T" + pad(date.getHours()) + ":" + pad(date.getMinutes())
+    );
+  }
 }
 
 function isTaskOverdue(task) {
@@ -1304,7 +1331,6 @@ function renderTaskCard(task) {
   const pm = priorityMeta(task.priority);
   const done = task.status === "done" || task.status === "completed";
   const overdue = isTaskOverdue(task);
-  const nextPm = priorityMeta(nextPriority(task.priority));
 
   const meta = [];
   if (task.goal) {
@@ -1331,7 +1357,7 @@ function renderTaskCard(task) {
       '<button class="task-action complete" type="button" data-action="complete" data-id="' + esc(task.id) + '" aria-label="Отметить задачу выполненной">' + iconSvg("check-circle") + ' <span>Выполнить</span></button>'
     );
     actions.push(
-      '<button class="task-action" type="button" data-action="priority" data-id="' + esc(task.id) + '" aria-label="Сменить приоритет: сейчас ' + esc(pm.label) + ', следующий ' + esc(nextPm.label) + '" title="Следующий приоритет: ' + esc(nextPm.label) + '">' + iconSvg("flame") + ' <span>Приоритет</span></button>'
+      '<button class="task-action" type="button" data-action="edit" data-id="' + esc(task.id) + '" aria-label="Изменить задачу">' + iconSvg("pencil") + ' <span>Изменить</span></button>'
     );
   }
   actions.push(
@@ -1355,6 +1381,12 @@ async function onTasksListClick(event) {
   const id = btn.getAttribute("data-id");
   if (!id || !action) return;
 
+  if (action === "edit") {
+    const task = state.tasks.find((t) => String(t.id) === String(id));
+    if (task) openTaskEditModal(task);
+    return;
+  }
+
   const card = btn.closest(".task-card");
   const buttons = card
     ? Array.from(card.querySelectorAll("button[data-action]"))
@@ -1370,11 +1402,6 @@ async function onTasksListClick(event) {
       await api("/tasks/" + encodeURIComponent(id) + "/complete", { method: "POST" });
       toast("Задача выполнена");
       haptic("success");
-    } else if (action === "priority") {
-      const data = await api("/tasks/" + encodeURIComponent(id) + "/priority", { method: "POST" });
-      const updated = data && data.task;
-      toast("Приоритет: " + priorityMeta(updated && updated.priority).label);
-      haptic("light");
     } else if (action === "delete") {
       const titleEl = card ? card.querySelector(".task-title") : null;
       const title = titleEl ? titleEl.textContent.trim() : "";
@@ -1392,6 +1419,85 @@ async function onTasksListClick(event) {
     if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
     toast((err && err.message) || "Ошибка", "error");
     setBusy(false);
+  }
+}
+
+function openTaskEditModal(task) {
+  if (!task) return;
+  state.taskEditingId = task.id;
+  const titleInput = $("task-edit-title-input");
+  const dueInput = $("task-edit-due");
+  const prioritySelect = $("task-edit-priority");
+  if (titleInput) titleInput.value = task.title || "";
+  if (dueInput) dueInput.value = toLocalInputValue(task.due_at);
+  if (prioritySelect) prioritySelect.value = task.priority || "medium";
+  const modal = $("task-edit-modal");
+  if (modal) modal.classList.remove("hidden");
+  const tg = state.tg;
+  if (tg && tg.BackButton && typeof tg.BackButton.show === "function") {
+    try {
+      tg.BackButton.show();
+    } catch (err) {
+      /* ignore */
+    }
+  }
+  haptic("light");
+}
+
+function closeTaskEditModal() {
+  state.taskEditingId = null;
+  const modal = $("task-edit-modal");
+  if (modal) modal.classList.add("hidden");
+  const tg = state.tg;
+  if (tg && tg.BackButton && typeof tg.BackButton.hide === "function") {
+    try {
+      tg.BackButton.hide();
+    } catch (err) {
+      /* ignore */
+    }
+  }
+}
+
+async function onTaskEditSubmit(event) {
+  event.preventDefault();
+  const taskId = state.taskEditingId;
+  if (!taskId) return;
+  const titleEl = $("task-edit-title-input");
+  const dueEl = $("task-edit-due");
+  const priorityEl = $("task-edit-priority");
+  const btn = event.target.querySelector('button[type="submit"]');
+  const title = titleEl ? titleEl.value.trim() : "";
+  if (!title) {
+    toast("Введите название задачи", "error");
+    if (titleEl) titleEl.focus();
+    return;
+  }
+  const originalText = btn ? btn.textContent : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Сохраняю…";
+  }
+  try {
+    await api("/tasks/" + encodeURIComponent(taskId), {
+      method: "PATCH",
+      json: {
+        title: title,
+        priority: priorityEl ? priorityEl.value : "medium",
+        due_at_local: dueEl ? dueEl.value : "",
+      },
+    });
+    toast("Задача обновлена");
+    haptic("success");
+    closeTaskEditModal();
+    await loadTasks();
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    toast((err && err.message) || "Не удалось сохранить задачу", "error");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = originalText;
+    }
   }
 }
 
@@ -2832,6 +2938,11 @@ function bindEvents() {
   }
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
+    const taskEditModal = $("task-edit-modal");
+    if (taskEditModal && !taskEditModal.classList.contains("hidden")) {
+      closeTaskEditModal();
+      return;
+    }
     const kbAddModal = $("kb-add-modal");
     if (kbAddModal && !kbAddModal.classList.contains("hidden")) {
       closeKnowledgeAddModal();
@@ -2870,6 +2981,16 @@ function bindEvents() {
   if (taskAddChat) taskAddChat.addEventListener("click", openChatForAdd);
   const tasksList = $("tasks-list");
   if (tasksList) tasksList.addEventListener("click", onTasksListClick);
+  const taskEditForm = $("task-edit-form");
+  if (taskEditForm) taskEditForm.addEventListener("submit", onTaskEditSubmit);
+  const taskEditClose = $("task-edit-close");
+  if (taskEditClose) taskEditClose.addEventListener("click", closeTaskEditModal);
+  const taskEditModal = $("task-edit-modal");
+  if (taskEditModal) {
+    taskEditModal.addEventListener("click", (event) => {
+      if (event.target === taskEditModal) closeTaskEditModal();
+    });
+  }
 
   const reminderAddChat = $("reminder-add-chat");
   if (reminderAddChat) reminderAddChat.addEventListener("click", openChatForAdd);
@@ -3096,6 +3217,11 @@ function init() {
     }
     if (tg.BackButton && typeof tg.BackButton.onClick === "function") {
       tg.BackButton.onClick(() => {
+        const taskEditModal = $("task-edit-modal");
+        if (taskEditModal && !taskEditModal.classList.contains("hidden")) {
+          closeTaskEditModal();
+          return;
+        }
         const kbAddModal = $("kb-add-modal");
         if (kbAddModal && !kbAddModal.classList.contains("hidden")) {
           closeKnowledgeAddModal();

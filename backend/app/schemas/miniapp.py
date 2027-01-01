@@ -32,6 +32,12 @@ class TaskCreateRequest(BaseModel):
     description: str | None = None
 
 
+class TaskUpdateRequest(BaseModel):
+    title: str | None = None
+    priority: str | None = None
+    due_at_local: str | None = None
+
+
 class ReminderCreateRequest(BaseModel):
     text: str
     due_at_local: str
