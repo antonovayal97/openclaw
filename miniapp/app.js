@@ -1544,12 +1544,6 @@ function createKnowledgeEmptyState() {
   } else {
     empty.textContent =
       "База знаний пуста. Добавьте заметку или загрузите документ.";
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "btn primary";
-    btn.setAttribute("data-action", "add-note");
-    btn.textContent = "📝 Создать заметку";
-    empty.appendChild(btn);
   }
   return empty;
 }
