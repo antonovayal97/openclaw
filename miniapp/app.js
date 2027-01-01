@@ -2738,8 +2738,10 @@ function switchTab(tab) {
   if (tab === "tasks") loadTasks().catch(handleLoadError);
   if (tab === "reminders") loadReminders().catch(handleLoadError);
   if (tab === "knowledge") loadKnowledge().catch(handleLoadError);
-  if (tab === "subscription") loadMe().catch(handleLoadError);
-  if (tab === "settings" && !state.settingsDirty) renderSettings();
+  if (tab === "settings") {
+    loadMe().catch(handleLoadError);
+    if (!state.settingsDirty) renderSettings();
+  }
 }
 
 function bindEvents() {
