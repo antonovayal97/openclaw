@@ -2980,8 +2980,9 @@ function applyTheme(tg) {
     if (header && typeof tg.setHeaderColor === "function") {
       tg.setHeaderColor(header);
     }
-    if (tp.secondary_bg_color && typeof tg.setBottomBarColor === "function") {
-      tg.setBottomBarColor(tp.secondary_bg_color);
+    const bottomBar = tp.bg_color || tp.secondary_bg_color;
+    if (bottomBar && typeof tg.setBottomBarColor === "function") {
+      tg.setBottomBarColor(bottomBar);
     }
   } catch (err) {
     /* ignore Telegram API errors */
