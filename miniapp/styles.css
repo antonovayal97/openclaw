@@ -481,7 +481,7 @@ h2 {
   display: flex;
   align-items: flex-end;
   gap: 6px;
-  margin: 6px calc(10px + var(--safe-right)) calc(10px + var(--safe-bottom)) calc(10px + var(--safe-left));
+  margin: 6px calc(10px + var(--safe-right)) 6px calc(10px + var(--safe-left));
   padding: 6px;
   background: var(--secondary-bg);
   border: 1px solid var(--border);
