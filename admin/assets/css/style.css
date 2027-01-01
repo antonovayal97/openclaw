@@ -23,6 +23,20 @@
 
 * { box-sizing: border-box; }
 
+.icon {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  flex: 0 0 auto;
+  vertical-align: -0.145em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.icon-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+
 html { -webkit-text-size-adjust: 100%; }
 
 body {
@@ -191,10 +205,12 @@ a:focus-visible {
   border-radius: 11px;
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
   box-shadow: 0 6px 18px rgba(255, 107, 74, 0.3);
+  color: #ffffff;
   font-size: 18px;
   line-height: 1;
   flex: 0 0 auto;
 }
+.brand-logo .icon { width: 20px; height: 20px; }
 .topbar-right { display: flex; gap: 12px; align-items: center; }
 #admin-name {
   padding: 6px 12px;
@@ -249,12 +265,15 @@ a:focus-visible {
   font-weight: 600;
 }
 .tab-btn .nav-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 20px;
-  font-size: 16px;
+  height: 20px;
   line-height: 1;
-  text-align: center;
   flex: 0 0 auto;
 }
+.tab-btn .nav-icon .icon { width: 18px; height: 18px; }
 
 main {
   grid-column: 2;
@@ -582,7 +601,8 @@ td input:focus {
 @media (max-width: 600px) {
   .topbar { padding: 10px 16px; }
   .brand { font-size: 15px; }
-  .brand-logo { width: 30px; height: 30px; font-size: 16px; }
+  .brand-logo { width: 30px; height: 30px; }
+  .brand-logo .icon { width: 18px; height: 18px; }
   .cards {
     grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
     gap: 12px;

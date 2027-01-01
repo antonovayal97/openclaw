@@ -42,17 +42,17 @@ class ApiError extends Error {
 }
 
 const PRIORITY_META = {
-  low: { emoji: "🟢", label: "Низкий" },
-  medium: { emoji: "🟡", label: "Средний" },
-  high: { emoji: "🟠", label: "Высокий" },
-  urgent: { emoji: "🔴", label: "Срочный" },
+  low: { label: "Низкий" },
+  medium: { label: "Средний" },
+  high: { label: "Высокий" },
+  urgent: { label: "Срочный" },
 };
 
 const KNOWLEDGE_CATEGORIES = [
-  { value: "work", label: "💼 Работа" },
-  { value: "business", label: "📈 Бизнес" },
-  { value: "learning", label: "🎓 Обучение" },
-  { value: "personal", label: "🏠 Личное" },
+  { value: "work", label: "Работа" },
+  { value: "business", label: "Бизнес" },
+  { value: "learning", label: "Обучение" },
+  { value: "personal", label: "Личное" },
 ];
 
 function knowledgeCategoryLabel(value) {
@@ -86,6 +86,14 @@ function esc(value) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+// Inline SVG icon from the sprite defined in index.html.
+function iconSvg(name) {
+  const id = String(name || "").replace(/[^a-z0-9-]/gi, "");
+  return (
+    '<svg class="icon" aria-hidden="true"><use href="#i-' + id + '"></use></svg>'
+  );
 }
 
 function isSafeDataUrl(url, prefixes) {
@@ -387,7 +395,7 @@ function renderChats() {
     renameBtn.type = "button";
     renameBtn.className = "chat-item-btn";
     renameBtn.setAttribute("aria-label", "Переименовать чат");
-    renameBtn.textContent = "✏️";
+    renameBtn.innerHTML = iconSvg("pencil");
     renameBtn.addEventListener("click", (event) => {
       event.stopPropagation();
       openRenameChatModal(chat.id);
@@ -396,7 +404,7 @@ function renderChats() {
     deleteBtn.type = "button";
     deleteBtn.className = "chat-item-btn";
     deleteBtn.setAttribute("aria-label", "Удалить чат");
-    deleteBtn.textContent = "🗑";
+    deleteBtn.innerHTML = iconSvg("trash");
     deleteBtn.addEventListener("click", (event) => {
       event.stopPropagation();
       deleteChat(chat.id);
@@ -597,6 +605,7 @@ function wireExternalLinks(root) {
 
 function appendMsg(opts) {
   const o = opts || {};
+  const iconName = o.icon || "";
   const role = o.role || "assistant";
   const text = o.text || "";
   const html = o.html || "";
@@ -625,6 +634,11 @@ function appendMsg(opts) {
     if (role === "assistant" && html) {
       t.innerHTML = html;
       wireExternalLinks(t);
+    } else if (system && iconName) {
+      t.classList.add("msg-text-icon");
+      t.innerHTML =
+        '<span class="msg-system-icon">' + iconSvg(iconName) + "</span><span></span>";
+      t.lastElementChild.textContent = text;
     } else {
       t.textContent = text;
     }
@@ -651,7 +665,7 @@ function appendMsg(opts) {
     a.className = "msg-file";
     a.href = f.data_url;
     a.download = f.name || "file";
-    a.textContent = "📎 " + (f.name || "Файл");
+    a.innerHTML = iconSvg("paperclip") + "<span>" + esc(f.name || "Файл") + "</span>";
     bubble.appendChild(a);
   }
 
@@ -672,8 +686,8 @@ function appendMsg(opts) {
   return wrap;
 }
 
-function appendSystem(text, isError) {
-  return appendMsg({ system: true, text: text, error: !!isError });
+function appendSystem(text, isError, iconName) {
+  return appendMsg({ system: true, text: text, error: !!isError, icon: iconName || "" });
 }
 
 function scrollChat() {
@@ -848,21 +862,25 @@ function renderAttachment() {
   const chip = document.createElement("div");
   chip.className = "attachment-chip";
 
-  const icon = att.kind === "image" ? "🖼️" : att.kind === "audio" ? "🎤" : "📎";
+  const iconEl = document.createElement("span");
+  iconEl.className = "attachment-icon";
+  const iconName = att.kind === "image" ? "image" : att.kind === "audio" ? "mic" : "paperclip";
+  iconEl.innerHTML = iconSvg(iconName);
   const label = document.createElement("span");
   label.className = "attachment-name";
-  label.textContent = icon + " " + (att.name || "файл");
+  label.textContent = att.name || "файл";
 
   const remove = document.createElement("button");
   remove.type = "button";
   remove.className = "attachment-remove";
   remove.setAttribute("aria-label", "Убрать вложение");
-  remove.textContent = "✕";
+  remove.innerHTML = iconSvg("x");
   remove.addEventListener("click", () => {
     state.attachment = null;
     renderAttachment();
   });
 
+  chip.appendChild(iconEl);
   chip.appendChild(label);
   chip.appendChild(remove);
   row.appendChild(chip);
@@ -914,16 +932,18 @@ async function handleChatResult(data) {
 
     for (const r of data.created_reminders || []) {
       appendSystem(
-        "⏰ Напоминание создано: " + (r.text || "") +
+        "Напоминание создано: " + (r.text || "") +
         (r.due_at ? " — " + fmtDate(r.due_at) : "") +
-        (r.recurrence ? " (🔁 " + recurrenceLabel(r.recurrence) + ")" : "")
+        (r.recurrence ? " (" + recurrenceLabel(r.recurrence) + ")" : ""),
+        false,
+        "bell"
       );
     }
     for (const t of data.created_tasks || []) {
-      appendSystem("✅ Задача создана: " + (t.title || ""));
+      appendSystem("Задача создана: " + (t.title || ""), false, "check-circle");
     }
     for (const e of data.errors || []) {
-      if (e) appendSystem("⚠️ " + e, true);
+      if (e) appendSystem(e, true, "warning");
     }
 
     const hasTasks = (data.created_tasks || []).length > 0;
@@ -936,7 +956,7 @@ async function handleChatResult(data) {
     if (hasReminders) refreshes.push(loadReminders().catch(() => {}));
     await Promise.all(refreshes);
   } else {
-    appendSystem((data && data.error) || "Не удалось получить ответ", true);
+    appendSystem((data && data.error) || "Не удалось получить ответ", true, "warning");
   }
 }
 
@@ -975,12 +995,12 @@ async function sendChat() {
     } else if (att.kind === "audio") {
       payload.audio_base64 = att.base64;
       payload.audio_mime = att.mime || "audio/ogg";
-      if (!userText) userText = "🎤 Голосовое сообщение";
+      if (!userText) userText = "Голосовое сообщение";
     } else {
       payload.document_base64 = att.base64;
       payload.document_name = att.name;
       payload.document_mime = att.mime || "application/octet-stream";
-      if (!userText) userText = "📎 " + att.name;
+      if (!userText) userText = att.name || "Файл";
     }
   }
 
@@ -1006,7 +1026,7 @@ async function sendChat() {
       await loadChats().catch(() => {});
       await loadHistory().catch(() => {});
     }
-    appendSystem((err && err.message) || "Ошибка отправки", true);
+    appendSystem((err && err.message) || "Ошибка отправки", true, "warning");
   } finally {
     state.sending = false;
     setComposerDisabled(false);
@@ -1125,7 +1145,7 @@ async function generateImage() {
     if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
     const msg = (err && err.message) || "Ошибка генерации картинки";
     status.textContent = msg;
-    appendSystem("🎨 " + msg, true);
+    appendSystem(msg, true, "warning");
   } finally {
     state.generatingImage = false;
     btn.disabled = false;
@@ -1178,7 +1198,7 @@ async function generateVideo() {
       }
       appendMsg({
         role: "assistant",
-        text: prompt ? "🎬 " + prompt : "🎬 Видео",
+        text: prompt ? prompt : "Видео",
         video: src,
       });
       hideGenModal();
@@ -1188,13 +1208,13 @@ async function generateVideo() {
     } else {
       const msg = (data && data.error) || "Не удалось сгенерировать видео";
       status.textContent = msg;
-      appendSystem("🎬 " + msg, true);
+      appendSystem(msg, true, "warning");
     }
   } catch (err) {
     if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
     const msg = (err && err.message) || "Ошибка генерации видео";
     status.textContent = msg;
-    appendSystem("🎬 " + msg, true);
+    appendSystem(msg, true, "warning");
   } finally {
     state.generatingVideo = false;
     btn.disabled = false;
@@ -1252,7 +1272,8 @@ function renderTasks() {
           '<div class="goal-count">' + done + "/" + total + (total ? " · " + pct + "%" : "") + "</div>" +
         "</div>" +
         '<div class="goal-bar" role="progressbar" aria-valuemin="0" aria-valuemax="' + total + '" aria-valuenow="' + done + '" aria-label="Прогресс цели"><div style="width:' + pct + '%"></div></div>' +
-        '<div class="task-meta"><span>✅ Выполнено: ' + done + "</span><span>🔄 В работе: " + active + "</span></div>";
+        '<div class="task-meta"><span class="task-meta-item">' + iconSvg("check-circle") + " Выполнено: " + done +
+          '</span><span class="task-meta-item">' + iconSvg("repeat") + " В работе: " + active + "</span></div>";
       goalsEl.appendChild(card);
     }
   }
@@ -1287,39 +1308,40 @@ function renderTaskCard(task) {
 
   const meta = [];
   if (task.goal) {
-    meta.push('<span class="task-meta-item">🎯 ' + esc(task.goal) + "</span>");
+    meta.push('<span class="task-meta-item">' + iconSvg("target") + " " + esc(task.goal) + "</span>");
   }
   if (task.due_at) {
     meta.push(
       '<span class="task-meta-item' + (overdue ? " overdue" : "") + '">' +
-        (overdue ? "⚠️ Просрочено · " : "📅 ") + esc(fmtDate(task.due_at)) +
+        iconSvg(overdue ? "warning" : "calendar") + " " +
+        (overdue ? "Просрочено · " : "") + esc(fmtDate(task.due_at)) +
       "</span>"
     );
   }
   if (done) {
     const completedLabel = task.completed_at
-      ? "✅ Завершено · " + esc(fmtDate(task.completed_at))
-      : "✅ Готово";
+      ? iconSvg("check-circle") + " Завершено · " + esc(fmtDate(task.completed_at))
+      : iconSvg("check-circle") + " Готово";
     meta.push('<span class="task-meta-item">' + completedLabel + "</span>");
   }
 
   const actions = [];
   if (!done) {
     actions.push(
-      '<button class="task-action complete" type="button" data-action="complete" data-id="' + esc(task.id) + '" aria-label="Отметить задачу выполненной">✅ <span>Выполнить</span></button>'
+      '<button class="task-action complete" type="button" data-action="complete" data-id="' + esc(task.id) + '" aria-label="Отметить задачу выполненной">' + iconSvg("check-circle") + ' <span>Выполнить</span></button>'
     );
     actions.push(
-      '<button class="task-action" type="button" data-action="priority" data-id="' + esc(task.id) + '" aria-label="Сменить приоритет: сейчас ' + esc(pm.label) + ', следующий ' + esc(nextPm.label) + '" title="Следующий приоритет: ' + esc(nextPm.label) + '">🔥 <span>Приоритет</span></button>'
+      '<button class="task-action" type="button" data-action="priority" data-id="' + esc(task.id) + '" aria-label="Сменить приоритет: сейчас ' + esc(pm.label) + ', следующий ' + esc(nextPm.label) + '" title="Следующий приоритет: ' + esc(nextPm.label) + '">' + iconSvg("flame") + ' <span>Приоритет</span></button>'
     );
   }
   actions.push(
-    '<button class="task-action danger" type="button" data-action="delete" data-id="' + esc(task.id) + '" aria-label="Удалить задачу">🗑 <span>Удалить</span></button>'
+    '<button class="task-action danger" type="button" data-action="delete" data-id="' + esc(task.id) + '" aria-label="Удалить задачу">' + iconSvg("trash") + ' <span>Удалить</span></button>'
   );
 
   card.innerHTML =
     '<div class="task-head">' +
       '<div class="task-title' + (done ? " done" : "") + '">' + esc(task.title || "Без названия") + "</div>" +
-      '<span class="badge priority-' + esc(task.priority || "medium") + '">' + pm.emoji + " " + esc(pm.label) + "</span>" +
+      '<span class="badge priority-' + esc(task.priority || "medium") + '">' + esc(pm.label) + "</span>" +
     "</div>" +
     (meta.length ? '<div class="task-meta">' + meta.join("") + "</div>" : "") +
     '<div class="task-actions">' + actions.join("") + "</div>";
@@ -1421,14 +1443,14 @@ function renderReminders() {
     const card = document.createElement("div");
     card.className = "task-card reminder-card";
     const repeatMeta = r.recurrence
-      ? '<span>🔁 ' + esc(recurrenceLabel(r.recurrence)) + "</span>"
+      ? '<span class="task-meta-item">' + iconSvg("repeat") + " " + esc(recurrenceLabel(r.recurrence)) + "</span>"
       : "";
     card.innerHTML =
       '<div class="task-head">' +
         '<div class="task-title">' + esc(r.text || "") + "</div>" +
-        '<button class="icon-btn" type="button" data-action="cancel" data-id="' + esc(r.id) + '" aria-label="Отменить">✕</button>' +
+        '<button class="icon-btn" type="button" data-action="cancel" data-id="' + esc(r.id) + '" aria-label="Отменить">' + iconSvg("x") + '</button>' +
       "</div>" +
-      '<div class="task-meta"><span>⏰ ' + esc(fmtDate(r.due_at)) + "</span>" + repeatMeta + "</div>";
+      '<div class="task-meta"><span class="task-meta-item">' + iconSvg("clock") + " " + esc(fmtDate(r.due_at)) + "</span>" + repeatMeta + "</div>";
     list.appendChild(card);
   }
 }
@@ -1569,16 +1591,16 @@ function renderKnowledgeCard(item) {
 
   const head = document.createElement("div");
   head.className = "kb-head";
-  const icon = document.createElement("span");
-  icon.className = "kb-icon";
-  icon.textContent = item.kind === "document" ? "📄" : "📝";
+  const iconEl = document.createElement("span");
+  iconEl.className = "kb-icon";
+  iconEl.innerHTML = iconSvg(item.kind === "document" ? "file-text" : "pencil");
   const title = document.createElement("div");
   title.className = "kb-title";
   title.textContent = item.title || "Без названия";
   const badge = document.createElement("span");
   badge.className = "badge kb-badge";
   badge.textContent = knowledgeCategoryLabel(item.category);
-  head.append(icon, title, badge);
+  head.append(iconEl, title, badge);
   card.appendChild(head);
 
   if (item.preview) {
@@ -1606,7 +1628,7 @@ function renderKnowledgeCard(item) {
   read.setAttribute("data-action", "toggle");
   read.setAttribute("data-id", item.id);
   read.setAttribute("aria-expanded", "false");
-  read.textContent = "📖 Читать";
+  read.innerHTML = iconSvg("book") + "<span>Читать</span>";
   actions.appendChild(read);
 
   if (item.kind !== "document") {
@@ -1615,7 +1637,7 @@ function renderKnowledgeCard(item) {
     edit.className = "task-action";
     edit.setAttribute("data-action", "edit");
     edit.setAttribute("data-id", item.id);
-    edit.textContent = "✏️ Изменить";
+    edit.innerHTML = iconSvg("pencil") + "<span>Изменить</span>";
     actions.appendChild(edit);
   }
 
@@ -1624,7 +1646,7 @@ function renderKnowledgeCard(item) {
   del.className = "task-action danger";
   del.setAttribute("data-action", "delete");
   del.setAttribute("data-id", item.id);
-  del.textContent = "🗑 Удалить";
+  del.innerHTML = iconSvg("trash") + "<span>Удалить</span>";
   actions.appendChild(del);
 
   card.appendChild(actions);
@@ -1688,13 +1710,13 @@ function renderKnowledgeSearch() {
 
     const head = document.createElement("div");
     head.className = "kb-head";
-    const icon = document.createElement("span");
-    icon.className = "kb-icon";
-    icon.textContent = item.kind === "document" ? "📄" : "📝";
+    const iconEl = document.createElement("span");
+    iconEl.className = "kb-icon";
+    iconEl.innerHTML = iconSvg(item.kind === "document" ? "file-text" : "pencil");
     const title = document.createElement("div");
     title.className = "kb-title";
     title.textContent = item.title || "Без названия";
-    head.append(icon, title);
+    head.append(iconEl, title);
     card.appendChild(head);
 
     const snippet = document.createElement("div");
@@ -1719,7 +1741,7 @@ function renderKnowledgeSearch() {
       read.setAttribute("data-action", "toggle");
       read.setAttribute("data-id", item.id);
       read.setAttribute("aria-expanded", "false");
-      read.textContent = "📖 Читать";
+      read.innerHTML = iconSvg("book") + "<span>Читать</span>";
       actions.appendChild(read);
       card.appendChild(actions);
     }
@@ -1827,13 +1849,14 @@ function renderKnowledgeAnswer(data) {
   head.className = "kb-answer-head";
   const label = document.createElement("span");
   label.className = "kb-answer-label";
-  label.textContent = data && data.ok ? "💡 Ответ" : "⚠️ Ошибка";
+  const ok = !!(data && data.ok);
+  label.innerHTML = iconSvg(ok ? "lightbulb" : "warning") + "<span>" + (ok ? "Ответ" : "Ошибка") + "</span>";
   const clear = document.createElement("button");
   clear.type = "button";
   clear.className = "kb-answer-clear";
   clear.setAttribute("data-action", "clear-answer");
   clear.setAttribute("aria-label", "Скрыть ответ");
-  clear.textContent = "✕";
+  clear.innerHTML = iconSvg("x");
   head.append(label, clear);
   el.appendChild(head);
 
@@ -1868,7 +1891,7 @@ function renderKnowledgeAnswer(data) {
       chip.setAttribute("data-action", "open-item");
       chip.setAttribute("data-id", s.id || "");
       if (s.snippet) chip.title = s.snippet;
-      chip.textContent = "📄 " + (s.title || "Материал");
+      chip.innerHTML = iconSvg("file-text") + "<span>" + esc(s.title || "Материал") + "</span>";
       list.appendChild(chip);
     }
     el.appendChild(list);
@@ -1883,11 +1906,11 @@ async function toggleKnowledgeContent(btn) {
   if (existing) {
     existing.remove();
     card.classList.remove("expanded");
-    btn.textContent = "📖 Читать";
+    btn.innerHTML = iconSvg("book") + "<span>Читать</span>";
     btn.setAttribute("aria-expanded", "false");
     return;
   }
-  const original = btn.textContent;
+  const original = btn.innerHTML;
   let loaded = false;
   btn.disabled = true;
   btn.textContent = "Загружаю…";
@@ -1905,7 +1928,7 @@ async function toggleKnowledgeContent(btn) {
     if (actions) card.insertBefore(full, actions);
     else card.appendChild(full);
     card.classList.add("expanded");
-    btn.textContent = "📖 Свернуть";
+    btn.innerHTML = iconSvg("chevron-up") + "<span>Свернуть</span>";
     btn.setAttribute("aria-expanded", "true");
     loaded = true;
   } catch (err) {
@@ -1913,7 +1936,7 @@ async function toggleKnowledgeContent(btn) {
     toast((err && err.message) || "Не удалось загрузить материал", "error");
   } finally {
     btn.disabled = false;
-    if (!loaded) btn.textContent = original;
+    if (!loaded) btn.innerHTML = original;
   }
 }
 
@@ -2040,8 +2063,8 @@ function renderKnowledgeFileInfo() {
     (state.me && state.me.limits && state.me.limits.max_upload_mb) || 20
   );
   const tooBig = file.size > maxMb * 1024 * 1024;
-  info.textContent =
-    "📎 " +
+  info.innerHTML = iconSvg("paperclip") + "<span></span>";
+  info.lastElementChild.textContent =
     file.name +
     " · " +
     formatBytes(file.size) +
@@ -2316,8 +2339,8 @@ function renderSubscription() {
         "<h3>Текущая подписка</h3>" +
         '<div class="sub-plan">' + esc(plan.name || plan.code || "Тариф") + "</div>" +
         '<div class="task-meta">' +
-          "<span>💶 " + esc(fmtPrice(plan.price_cents, plan.currency || currency)) + "</span>" +
-          "<span>📅 до " + esc(fmtDate(sub.expires_at)) + "</span>" +
+          "<span>" + iconSvg("euro") + " " + esc(fmtPrice(plan.price_cents, plan.currency || currency)) + "</span>" +
+          "<span>" + iconSvg("calendar") + " до " + esc(fmtDate(sub.expires_at)) + "</span>" +
           "<span>Статус: " + esc(sub.status || "—") + "</span>" +
         "</div>" +
       "</div>";
@@ -2365,8 +2388,8 @@ function renderSubscription() {
           '<div class="plan-price">' + esc(fmtPrice(p.price_cents, p.currency || currency)) + "</div>" +
         "</div>" +
         '<div class="task-meta">' +
-          "<span>📨 " + (Number(p.requests_per_month) || 0) + " запросов/мес</span>" +
-          "<span>📆 " + (Number(p.daily_request_limit) || 0) + " в день</span>" +
+          "<span>" + iconSvg("mail") + " " + (Number(p.requests_per_month) || 0) + " запросов/мес</span>" +
+          "<span>" + iconSvg("calendar-days") + " " + (Number(p.daily_request_limit) || 0) + " в день</span>" +
         "</div>" +
         '<button class="btn primary plan-btn" type="button" data-plan="' + esc(p.code) + '">Оформить</button>';
       plansEl.appendChild(card);

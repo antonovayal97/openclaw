@@ -347,7 +347,7 @@ async function loadSettings() {
             daily_request_limit: parseInt(row.querySelector(".plan-day").value, 10),
           }),
         });
-        btn.textContent = "Сохранено ✓";
+        btn.textContent = "Сохранено";
         setTimeout(() => (btn.textContent = "Сохранить"), 2000);
       } catch (err) {
         btn.textContent = "Ошибка";
@@ -384,7 +384,7 @@ document.getElementById("settings-form").addEventListener("submit", async (event
         ),
       }),
     });
-    msg.textContent = "Сохранено ✓";
+    msg.textContent = "Сохранено";
   } catch (err) {
     msg.textContent = "Ошибка: " + err.message;
   }
