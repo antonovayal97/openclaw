@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
@@ -40,13 +40,11 @@ from app.services.ocr_service import OcrService
 
 logger = logging.getLogger(__name__)
 
-CATEGORY_LABELS: dict[str, str] = {
-    KnowledgeCategory.WORK.value: "Работа",
-    KnowledgeCategory.BUSINESS.value: "Бизнес",
-    KnowledgeCategory.LEARNING.value: "Обучение",
-    KnowledgeCategory.PERSONAL.value: "Личное",
-}
-DEFAULT_CATEGORY = KnowledgeCategory.PERSONAL.value
+UNCATEGORIZED_LABEL = "Без категории"
+MAX_CATEGORY_NAME_CHARS = 100
+
+# Sentinel for update_item() to distinguish "leave as is" from "clear category".
+UNSET = object()
 
 MAX_TITLE_CHARS = 500
 MAX_NOTE_CHARS = 50000
@@ -117,25 +115,13 @@ class KnowledgeHit:
     snippet: str
 
 
-def knowledge_categories() -> list[dict]:
-    return [
-        {"value": value, "label": label}
-        for value, label in CATEGORY_LABELS.items()
-    ]
+def knowledge_category_label(item: KnowledgeItem) -> str:
+    """Human-readable category name for an item (empty when uncategorized)."""
+    return item.category.name if item.category is not None else ""
 
 
-def knowledge_category_label(value: str | None) -> str:
-    return CATEGORY_LABELS.get(value or "", value or "")
-
-
-def normalize_category(value: str | None, *, default: str | None = DEFAULT_CATEGORY) -> str | None:
-    """Return a valid category value or ``default`` (None for invalid input)."""
-    if value is None or not str(value).strip():
-        return default
-    candidate = str(value).strip().lower()
-    if candidate in CATEGORY_LABELS:
-        return candidate
-    return None
+def _clean_category_name(name: str | None) -> str:
+    return " ".join((name or "").split())[:MAX_CATEGORY_NAME_CHARS]
 
 
 def _parse_uuid(value) -> uuid.UUID | None:
@@ -334,6 +320,113 @@ class KnowledgeService:
         )
 
     # ------------------------------------------------------------------
+    # Categories
+    # ------------------------------------------------------------------
+
+    async def list_categories(
+        self, db: AsyncSession, user: User
+    ) -> list[KnowledgeCategory]:
+        rows = await db.execute(
+            select(KnowledgeCategory)
+            .where(KnowledgeCategory.user_id == user.id)
+            .order_by(KnowledgeCategory.created_at)
+        )
+        categories = list(rows.scalars().all())
+        # Sort in Python: SQLite's lower() is ASCII-only, so Cyrillic names
+        # would not sort case-insensitively in the database.
+        categories.sort(key=lambda c: (c.name.casefold(), c.created_at))
+        return categories
+
+    async def get_category(
+        self, db: AsyncSession, user: User, category_id
+    ) -> KnowledgeCategory | None:
+        cid = _parse_uuid(category_id)
+        if cid is None:
+            return None
+        return (
+            await db.execute(
+                select(KnowledgeCategory).where(
+                    KnowledgeCategory.id == cid,
+                    KnowledgeCategory.user_id == user.id,
+                )
+            )
+        ).scalar_one_or_none()
+
+    async def _ensure_unique_category_name(
+        self,
+        db: AsyncSession,
+        user: User,
+        name: str,
+        *,
+        exclude_id: uuid.UUID | None = None,
+    ) -> None:
+        rows = await db.execute(
+            select(KnowledgeCategory.id, KnowledgeCategory.name).where(
+                KnowledgeCategory.user_id == user.id
+            )
+        )
+        target = name.casefold()
+        for category_id, existing in rows.all():
+            if exclude_id is not None and category_id == exclude_id:
+                continue
+            if (existing or "").casefold() == target:
+                raise ValueError("Категория с таким названием уже есть")
+
+    async def create_category(
+        self, db: AsyncSession, user: User, name: str
+    ) -> KnowledgeCategory:
+        clean = _clean_category_name(name)
+        if not clean:
+            raise ValueError("Введите название категории")
+        await self._ensure_unique_category_name(db, user, clean)
+        category = KnowledgeCategory(user_id=user.id, name=clean)
+        db.add(category)
+        await db.commit()
+        await db.refresh(category)
+        return category
+
+    async def update_category(
+        self, db: AsyncSession, user: User, category_id, name: str
+    ) -> KnowledgeCategory | None:
+        category = await self.get_category(db, user, category_id)
+        if category is None:
+            return None
+        clean = _clean_category_name(name)
+        if not clean:
+            raise ValueError("Введите название категории")
+        await self._ensure_unique_category_name(
+            db, user, clean, exclude_id=category.id
+        )
+        category.name = clean
+        category.updated_at = datetime.now(timezone.utc)
+        await db.commit()
+        await db.refresh(category)
+        return category
+
+    async def delete_category(
+        self, db: AsyncSession, user: User, category_id
+    ) -> bool:
+        category = await self.get_category(db, user, category_id)
+        if category is None:
+            return False
+        await db.execute(
+            update(KnowledgeItem)
+            .where(
+                KnowledgeItem.user_id == user.id,
+                KnowledgeItem.category_id == category.id,
+            )
+            .values(category_id=None)
+        )
+        await db.execute(
+            delete(KnowledgeCategory).where(
+                KnowledgeCategory.id == category.id,
+                KnowledgeCategory.user_id == user.id,
+            )
+        )
+        await db.commit()
+        return True
+
+    # ------------------------------------------------------------------
     # CRUD
     # ------------------------------------------------------------------
 
@@ -352,14 +445,14 @@ class KnowledgeService:
         *,
         title: str = "",
         content: str,
-        category: str = DEFAULT_CATEGORY,
+        category_id: uuid.UUID | None = None,
     ) -> KnowledgeItem:
         content = (content or "").strip()[:MAX_NOTE_CHARS]
         item_title = (title or "").strip() or _title_from_content(content)
         item = KnowledgeItem(
             user_id=user.id,
             kind=KnowledgeKind.NOTE.value,
-            category=category,
+            category_id=category_id,
             title=item_title[:MAX_TITLE_CHARS],
             content=content,
             size_bytes=len(content.encode("utf-8")),
@@ -379,7 +472,7 @@ class KnowledgeService:
         filename: str,
         mime_type: str,
         data: bytes,
-        category: str = DEFAULT_CATEGORY,
+        category_id: uuid.UUID | None = None,
         title: str | None = None,
     ) -> tuple[KnowledgeItem | None, DocumentExtraction]:
         extraction = await self.extract_text(data, filename, mime_type)
@@ -395,7 +488,7 @@ class KnowledgeService:
         item = KnowledgeItem(
             user_id=user.id,
             kind=KnowledgeKind.DOCUMENT.value,
-            category=category,
+            category_id=category_id,
             title=item_title[:MAX_TITLE_CHARS],
             content=text[:MAX_CONTENT_CHARS],
             filename=safe_name,
@@ -415,14 +508,14 @@ class KnowledgeService:
         db: AsyncSession,
         user: User,
         *,
-        category: str | None = None,
+        category_id: uuid.UUID | None = None,
         kind: str | None = None,
         query: str = "",
         limit: int = 100,
     ) -> list[KnowledgeItem]:
         stmt = select(KnowledgeItem).where(KnowledgeItem.user_id == user.id)
-        if category:
-            stmt = stmt.where(KnowledgeItem.category == category)
+        if category_id is not None:
+            stmt = stmt.where(KnowledgeItem.category_id == category_id)
         if kind:
             stmt = stmt.where(KnowledgeItem.kind == kind)
         stmt = stmt.order_by(
@@ -464,7 +557,7 @@ class KnowledgeService:
         *,
         title: str | None = None,
         content: str | None = None,
-        category: str | None = None,
+        category_id=UNSET,
     ) -> KnowledgeItem | None:
         item = await self.get_item(db, user, item_id)
         if item is None:
@@ -473,8 +566,8 @@ class KnowledgeService:
             stripped = title.strip()
             if stripped:
                 item.title = stripped[:MAX_TITLE_CHARS]
-        if category is not None:
-            item.category = category
+        if category_id is not UNSET:
+            item.category_id = category_id
         if content is not None:
             stripped = content.strip()[:MAX_CONTENT_CHARS]
             if stripped:
@@ -534,7 +627,7 @@ class KnowledgeService:
     # ------------------------------------------------------------------
 
     async def _load_chunks(
-        self, db: AsyncSession, user: User, category: str | None = None
+        self, db: AsyncSession, user: User, category_id: uuid.UUID | None = None
     ) -> list[tuple[KnowledgeChunk, KnowledgeItem]]:
         stmt = (
             select(KnowledgeChunk, KnowledgeItem)
@@ -544,8 +637,8 @@ class KnowledgeService:
                 KnowledgeItem.user_id == user.id,
             )
         )
-        if category:
-            stmt = stmt.where(KnowledgeItem.category == category)
+        if category_id is not None:
+            stmt = stmt.where(KnowledgeItem.category_id == category_id)
         stmt = stmt.limit(MAX_SEARCH_CHUNKS)
         rows = (await db.execute(stmt)).all()
         return [(row[0], row[1]) for row in rows]
@@ -556,7 +649,7 @@ class KnowledgeService:
         user: User,
         query: str,
         *,
-        category: str | None = None,
+        category_id: uuid.UUID | None = None,
     ) -> list[tuple[float, KnowledgeChunk, KnowledgeItem]]:
         query = (query or "").strip()
         tokens = _tokenize(query)
@@ -564,7 +657,7 @@ class KnowledgeService:
             return []
         query_lower = query.lower()
         ranked: list[tuple[float, KnowledgeChunk, KnowledgeItem]] = []
-        for chunk, item in await self._load_chunks(db, user, category):
+        for chunk, item in await self._load_chunks(db, user, category_id):
             score = _score_chunk(tokens, query_lower, chunk.content, item.title)
             if score > 0:
                 ranked.append((score, chunk, item))
@@ -582,13 +675,13 @@ class KnowledgeService:
         user: User,
         query: str,
         *,
-        category: str | None = None,
+        category_id: uuid.UUID | None = None,
         limit: int = 10,
     ) -> list[KnowledgeHit]:
         tokens = _tokenize(query)
         if not tokens:
             return []
-        ranked = await self._rank_chunks(db, user, query, category=category)
+        ranked = await self._rank_chunks(db, user, query, category_id=category_id)
         hits: list[KnowledgeHit] = []
         seen_items: set[uuid.UUID] = set()
         for score, chunk, item in ranked:
@@ -613,14 +706,14 @@ class KnowledgeService:
         user: User,
         query: str,
         *,
-        category: str | None = None,
+        category_id: uuid.UUID | None = None,
         max_chunks: int | None = None,
         max_chars: int | None = None,
     ) -> tuple[str, list[dict]]:
         """Return a prompt-ready context block and its source descriptors."""
         max_chunks = max_chunks or self._settings.knowledge_context_max_chunks
         max_chars = max_chars or self._settings.knowledge_context_max_chars
-        ranked = await self._rank_chunks(db, user, query, category=category)
+        ranked = await self._rank_chunks(db, user, query, category_id=category_id)
         if not ranked:
             return "", []
         tokens = _tokenize(query)
@@ -634,7 +727,7 @@ class KnowledgeService:
             text = (chunk.content or "").strip()
             if not text:
                 continue
-            label = knowledge_category_label(item.category)
+            label = knowledge_category_label(item) or UNCATEGORIZED_LABEL
             title = _display_title(item)
             header = (
                 f"Источник {len(parts) + 1} — «{title}» "
@@ -654,7 +747,9 @@ class KnowledgeService:
                     {
                         "id": str(item.id),
                         "title": title,
-                        "category": item.category,
+                        "category_id": (
+                            str(item.category_id) if item.category_id else None
+                        ),
                         "category_label": label,
                         "kind": item.kind,
                         "snippet": _snippet(chunk.content, tokens),

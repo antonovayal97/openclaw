@@ -279,6 +279,7 @@
       <section id="tab-knowledge" class="section">
         <div class="kb-actions">
           <button id="kb-add-open" class="btn primary" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg> Добавить материал</button>
+          <button id="kb-categories-open" class="btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-list"></use></svg> Категории</button>
         </div>
 
         <div class="card form-card kb-tools-card">
@@ -307,10 +308,6 @@
 
         <div class="chips" id="kb-filters" role="group" aria-label="Категории базы знаний">
           <button class="chip active" type="button" data-category="" aria-pressed="true">Все</button>
-          <button class="chip" type="button" data-category="work" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-briefcase"></use></svg> Работа</button>
-          <button class="chip" type="button" data-category="business" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-trending"></use></svg> Бизнес</button>
-          <button class="chip" type="button" data-category="learning" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-graduation"></use></svg> Обучение</button>
-          <button class="chip" type="button" data-category="personal" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-home"></use></svg> Личное</button>
         </div>
 
         <div id="kb-list" class="list"></div>
@@ -515,8 +512,25 @@
     </div>
   </div>
 
+  <div id="kb-categories-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="kb-categories-title">
+    <div class="modal-card">
+      <div class="modal-handle" aria-hidden="true"></div>
+      <div class="modal-head">
+        <h3 id="kb-categories-title">Категории</h3>
+        <button id="kb-categories-close" class="icon-btn" type="button" aria-label="Закрыть"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button>
+      </div>
+      <form id="kb-category-form" class="kb-category-form" autocomplete="off">
+        <label class="field">Новая категория
+          <input id="kb-category-name" type="text" maxlength="100" placeholder="Например: Проекты">
+        </label>
+        <button class="btn primary" type="submit">Создать</button>
+      </form>
+      <div id="kb-categories-list" class="list"></div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=4"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>

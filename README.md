@@ -435,9 +435,12 @@ Stub-страница оплаты (`backend/app/api/routes/pay.py`): `GET /pay/
   PDF, DOCX, XLSX, PPTX (через `DocumentService`, включая OCR сканов),
   текстовые файлы (TXT, MD, CSV, JSON и др.) и изображения (OCR, если настроен).
   Текст извлекается, разбивается на перекрывающиеся чанки и сохраняется в БД.
-- **Категории:** `work` (Работа), `business` (Бизнес), `learning` (Обучение),
-  `personal` (Личное). Категория задаётся при создании и может быть изменена.
-- **Поиск.** `GET /api/miniapp/knowledge/search?q=...&category=...` — лексический
+- **Категории.** Пользователь создаёт свои категории в Mini App
+  (`GET/POST /api/miniapp/knowledge/categories`,
+  `PATCH/DELETE /api/miniapp/knowledge/categories/{id}`), переименовывает и
+  удаляет их. Готового списка категорий нет: материал может быть без
+  категории, а при удалении категории материалы сохраняются без неё.
+- **Поиск.** `GET /api/miniapp/knowledge/search?q=...&category_id=...` — лексический
   поиск по чанкам пользователя с ранжированием и сниппетами. Работает одинаково
   на SQLite и PostgreSQL без дополнительных расширений.
 - **Ответы по материалам.** `POST /api/miniapp/knowledge/ask` находит релевантные
@@ -446,8 +449,8 @@ Stub-страница оплаты (`backend/app/api/routes/pay.py`): `GET /pay/
   материалы из базы знаний пользователя. Требуется активная подписка и
   соблюдаются общие лимиты запросов.
 - **Изоляция и GDPR.** Все записи привязаны к `user_id`; удаление аккаунта
-  стирает материалы и чанки (`knowledge_items_deleted`,
-  `knowledge_chunks_deleted`).
+  стирает материалы, чанки и категории (`knowledge_items_deleted`,
+  `knowledge_chunks_deleted`, `knowledge_categories_deleted`).
 - **Лимиты.** `KNOWLEDGE_MAX_ITEMS_PER_USER` (по умолчанию 500),
   `KNOWLEDGE_CONTEXT_MAX_CHARS` (6000) и `KNOWLEDGE_CONTEXT_MAX_CHUNKS` (5)
   управляют размером базы и контекста для AI.

@@ -16,6 +16,7 @@ const state = {
   taskEditingId: null,
   reminders: [],
   knowledge: [],
+  knowledgeCategories: [],
   knowledgeCategory: "",
   knowledgeSearch: [],
   knowledgeSearchQuery: "",
@@ -49,16 +50,15 @@ const PRIORITY_META = {
   urgent: { label: "Срочный" },
 };
 
-const KNOWLEDGE_CATEGORIES = [
-  { value: "work", label: "Работа" },
-  { value: "business", label: "Бизнес" },
-  { value: "learning", label: "Обучение" },
-  { value: "personal", label: "Личное" },
-];
-
 function knowledgeCategoryLabel(value) {
-  const found = KNOWLEDGE_CATEGORIES.find((c) => c.value === value);
-  return found ? found.label : value || "";
+  if (!value) return "";
+  const found = state.knowledgeCategories.find((c) => c.id === value);
+  return found ? found.name : "";
+}
+
+function knowledgeItemCategoryLabel(item) {
+  if (!item) return "";
+  return item.category_label || knowledgeCategoryLabel(item.category_id);
 }
 
 function formatBytes(bytes) {
@@ -1622,19 +1622,60 @@ function renderKnowledgeLoading() {
   list.appendChild(loading);
 }
 
+function renderKnowledgeFilters() {
+  const container = $("kb-filters");
+  if (!container) return;
+  container.innerHTML = "";
+  const all = document.createElement("button");
+  all.type = "button";
+  all.className = "chip" + (state.knowledgeCategory ? "" : " active");
+  all.setAttribute("data-category", "");
+  all.setAttribute("aria-pressed", state.knowledgeCategory ? "false" : "true");
+  all.textContent = "Все";
+  container.appendChild(all);
+  for (const c of state.knowledgeCategories) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    const active = state.knowledgeCategory === c.id;
+    chip.className = "chip" + (active ? " active" : "");
+    chip.setAttribute("data-category", c.id);
+    chip.setAttribute("aria-pressed", active ? "true" : "false");
+    chip.textContent = c.name;
+    container.appendChild(chip);
+  }
+}
+
 async function loadKnowledge() {
   if (!state.knowledgeLoaded) renderKnowledgeLoading();
   const qs = state.knowledgeCategory
-    ? "?category=" + encodeURIComponent(state.knowledgeCategory)
+    ? "?category_id=" + encodeURIComponent(state.knowledgeCategory)
     : "";
   try {
     const data = await api("/knowledge" + qs);
     state.knowledge = (data && data.items) || [];
+    state.knowledgeCategories = (data && data.categories) || [];
+    if (
+      state.knowledgeCategory &&
+      !state.knowledgeCategories.some((c) => c.id === state.knowledgeCategory)
+    ) {
+      state.knowledgeCategory = "";
+    }
     state.knowledgeLoaded = true;
     state.knowledgeContent = {};
+    renderKnowledgeFilters();
+    buildKnowledgeCategoryOptions();
     renderKnowledge();
     updateKnowledgeScopeHint();
   } catch (err) {
+    if (
+      state.knowledgeCategory &&
+      err instanceof ApiError &&
+      err.status === 400
+    ) {
+      // The selected category was removed elsewhere: fall back to all items.
+      state.knowledgeCategory = "";
+      return loadKnowledge();
+    }
     if (!state.knowledgeLoaded) {
       const list = $("kb-list");
       if (list) {
@@ -1705,8 +1746,10 @@ function renderKnowledgeCard(item) {
   title.textContent = item.title || "Без названия";
   const badge = document.createElement("span");
   badge.className = "badge kb-badge";
-  badge.textContent = knowledgeCategoryLabel(item.category);
-  head.append(iconEl, title, badge);
+  const categoryLabel = knowledgeItemCategoryLabel(item);
+  badge.textContent = categoryLabel;
+  head.append(iconEl, title);
+  if (categoryLabel) head.appendChild(badge);
   card.appendChild(head);
 
   if (item.preview) {
@@ -1832,10 +1875,13 @@ function renderKnowledgeSearch() {
 
     const metaEl = document.createElement("div");
     metaEl.className = "task-meta";
-    metaEl.textContent =
-      knowledgeCategoryLabel(item.category) +
-      " · " +
-      fmtDate(item.updated_at || item.created_at);
+    const categoryLabel = knowledgeItemCategoryLabel(item);
+    metaEl.textContent = [
+      categoryLabel,
+      fmtDate(item.updated_at || item.created_at),
+    ]
+      .filter(Boolean)
+      .join(" · ");
     card.appendChild(metaEl);
 
     if (item.id) {
@@ -1904,12 +1950,12 @@ async function knowledgeQuery(query, mode) {
   try {
     if (isAsk) {
       const body = { question: q };
-      if (state.knowledgeCategory) body.category = state.knowledgeCategory;
+      if (state.knowledgeCategory) body.category_id = state.knowledgeCategory;
       const data = await api("/knowledge/ask", { method: "POST", json: body });
       renderKnowledgeAnswer(data);
     } else {
       const params = new URLSearchParams({ q: q, limit: "10" });
-      if (state.knowledgeCategory) params.set("category", state.knowledgeCategory);
+      if (state.knowledgeCategory) params.set("category_id", state.knowledgeCategory);
       const data = await api("/knowledge/search?" + params.toString());
       state.knowledgeSearch = (data && data.results) || [];
       renderKnowledgeSearch();
@@ -2228,16 +2274,17 @@ function openKnowledgeAddModal(mode, item) {
   if (titleEl) {
     titleEl.textContent = editing ? "Редактировать заметку" : "Добавить в базу";
   }
+  buildKnowledgeCategoryOptions();
   if (tabs) tabs.classList.toggle("hidden", editing);
   if (noteTitle) noteTitle.value = editing ? item.title || "" : "";
   if (noteContent) noteContent.value = editing ? item.content || "" : "";
   if (noteCategory) {
     noteCategory.value = editing
-      ? item.category || "personal"
-      : state.knowledgeCategory || "personal";
+      ? item.category_id || ""
+      : state.knowledgeCategory || "";
   }
   if (uploadCategory) {
-    uploadCategory.value = state.knowledgeCategory || "personal";
+    uploadCategory.value = state.knowledgeCategory || "";
   }
   if (noteSubmit) {
     noteSubmit.textContent = editing
@@ -2302,7 +2349,7 @@ async function onKnowledgeNoteSubmit(event) {
     const payload = {
       title: titleEl ? titleEl.value.trim() : "",
       content: content,
-      category: categoryEl ? categoryEl.value : "personal",
+      category_id: (categoryEl && categoryEl.value) || null,
     };
     if (editingId) {
       await api("/knowledge/" + encodeURIComponent(editingId), {
@@ -2372,7 +2419,7 @@ async function onKnowledgeUploadSubmit(event) {
         filename: file.name,
         mime_type: file.type || "application/octet-stream",
         data_base64: base64,
-        category: categoryEl ? categoryEl.value : "personal",
+        category_id: (categoryEl && categoryEl.value) || null,
       },
     });
     if (status) status.textContent = "";
@@ -2413,14 +2460,192 @@ function buildKnowledgeCategoryOptions() {
   for (const id of ["kb-note-category", "kb-upload-category"]) {
     const sel = $(id);
     if (!sel) continue;
+    const previous = sel.value;
     sel.innerHTML = "";
-    for (const c of KNOWLEDGE_CATEGORIES) {
+    const none = document.createElement("option");
+    none.value = "";
+    none.textContent = "Без категории";
+    sel.appendChild(none);
+    for (const c of state.knowledgeCategories) {
       const opt = document.createElement("option");
-      opt.value = c.value;
-      opt.textContent = c.label;
+      opt.value = c.id;
+      opt.textContent = c.name;
       sel.appendChild(opt);
     }
-    sel.value = "personal";
+    if (previous && state.knowledgeCategories.some((c) => c.id === previous)) {
+      sel.value = previous;
+    } else {
+      sel.value = "";
+    }
+  }
+}
+
+function renderKnowledgeCategoriesList() {
+  const list = $("kb-categories-list");
+  if (!list) return;
+  list.innerHTML = "";
+  if (!state.knowledgeCategories.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.textContent = "Категорий пока нет. Создайте первую категорию.";
+    list.appendChild(empty);
+    return;
+  }
+  for (const c of state.knowledgeCategories) {
+    const row = document.createElement("div");
+    row.className = "kb-category-row";
+    row.setAttribute("data-id", c.id);
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.maxLength = 100;
+    input.value = c.name;
+    input.className = "kb-category-input";
+    input.setAttribute("aria-label", "Название категории");
+
+    const actions = document.createElement("div");
+    actions.className = "task-actions";
+
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "task-action";
+    save.setAttribute("data-action", "rename-category");
+    save.setAttribute("data-id", c.id);
+    save.innerHTML = iconSvg("check") + "<span>Сохранить</span>";
+    actions.appendChild(save);
+
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "task-action danger";
+    del.setAttribute("data-action", "delete-category");
+    del.setAttribute("data-id", c.id);
+    del.innerHTML = iconSvg("trash") + "<span>Удалить</span>";
+    actions.appendChild(del);
+
+    row.append(input, actions);
+    list.appendChild(row);
+  }
+}
+
+async function refreshKnowledgeCategories() {
+  const data = await api("/knowledge/categories");
+  state.knowledgeCategories = (data && data.categories) || [];
+  if (
+    state.knowledgeCategory &&
+    !state.knowledgeCategories.some((c) => c.id === state.knowledgeCategory)
+  ) {
+    state.knowledgeCategory = "";
+  }
+  renderKnowledgeFilters();
+  buildKnowledgeCategoryOptions();
+  renderKnowledgeCategoriesList();
+  updateKnowledgeScopeHint();
+}
+
+function openKnowledgeCategoriesModal() {
+  renderKnowledgeCategoriesList();
+  const input = $("kb-category-name");
+  if (input) input.value = "";
+  const modal = $("kb-categories-modal");
+  if (modal) modal.classList.remove("hidden");
+  haptic("light");
+}
+
+function closeKnowledgeCategoriesModal() {
+  const modal = $("kb-categories-modal");
+  if (modal) modal.classList.add("hidden");
+}
+
+async function onKnowledgeCategorySubmit(event) {
+  event.preventDefault();
+  const input = $("kb-category-name");
+  const btn = event.target.querySelector('button[type="submit"]');
+  const name = input ? input.value.trim() : "";
+  if (!name) {
+    toast("Введите название категории", "error");
+    if (input) input.focus();
+    return;
+  }
+  const originalText = btn ? btn.textContent : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Создаю…";
+  }
+  try {
+    await api("/knowledge/categories", { method: "POST", json: { name } });
+    if (input) input.value = "";
+    toast("Категория создана");
+    haptic("success");
+    await refreshKnowledgeCategories();
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+    toast((err && err.message) || "Не удалось создать категорию", "error");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = originalText;
+    }
+  }
+}
+
+async function onKnowledgeCategoriesListClick(event) {
+  const btn = event.target.closest("button[data-action]");
+  if (!btn) return;
+  const action = btn.getAttribute("data-action");
+  const id = btn.getAttribute("data-id");
+  if (!id) return;
+  const row = btn.closest(".kb-category-row");
+  const input = row ? row.querySelector(".kb-category-input") : null;
+
+  if (action === "rename-category") {
+    const name = input ? input.value.trim() : "";
+    if (!name) {
+      toast("Введите название категории", "error");
+      if (input) input.focus();
+      return;
+    }
+    btn.disabled = true;
+    try {
+      await api("/knowledge/categories/" + encodeURIComponent(id), {
+        method: "PATCH",
+        json: { name },
+      });
+      toast("Категория переименована");
+      haptic("success");
+      await refreshKnowledgeCategories();
+      await refreshKnowledgeViews();
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+      toast((err && err.message) || "Не удалось переименовать категорию", "error");
+    } finally {
+      btn.disabled = false;
+    }
+    return;
+  }
+
+  if (action === "delete-category") {
+    const name = input ? input.value.trim() : "";
+    const ok = await confirmDialog(
+      name
+        ? "Удалить категорию «" + name + "»? Материалы останутся без категории."
+        : "Удалить категорию? Материалы останутся без категории."
+    );
+    if (!ok) return;
+    btn.disabled = true;
+    try {
+      await api("/knowledge/categories/" + encodeURIComponent(id), {
+        method: "DELETE",
+      });
+      if (state.knowledgeCategory === id) state.knowledgeCategory = "";
+      toast("Категория удалена");
+      haptic("success");
+      await refreshKnowledgeCategories();
+      await refreshKnowledgeViews();
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+      toast((err && err.message) || "Не удалось удалить категорию", "error");
+      btn.disabled = false;
+    }
   }
 }
 
@@ -2943,6 +3168,11 @@ function bindEvents() {
       closeTaskEditModal();
       return;
     }
+    const kbCategoriesModal = $("kb-categories-modal");
+    if (kbCategoriesModal && !kbCategoriesModal.classList.contains("hidden")) {
+      closeKnowledgeCategoriesModal();
+      return;
+    }
     const kbAddModal = $("kb-add-modal");
     if (kbAddModal && !kbAddModal.classList.contains("hidden")) {
       closeKnowledgeAddModal();
@@ -3066,6 +3296,28 @@ function bindEvents() {
   const kbAddOpen = $("kb-add-open");
   if (kbAddOpen) {
     kbAddOpen.addEventListener("click", () => openKnowledgeAddModal("note"));
+  }
+  const kbCategoriesOpen = $("kb-categories-open");
+  if (kbCategoriesOpen) {
+    kbCategoriesOpen.addEventListener("click", openKnowledgeCategoriesModal);
+  }
+  const kbCategoriesClose = $("kb-categories-close");
+  if (kbCategoriesClose) {
+    kbCategoriesClose.addEventListener("click", closeKnowledgeCategoriesModal);
+  }
+  const kbCategoriesModal = $("kb-categories-modal");
+  if (kbCategoriesModal) {
+    kbCategoriesModal.addEventListener("click", (event) => {
+      if (event.target === kbCategoriesModal) closeKnowledgeCategoriesModal();
+    });
+  }
+  const kbCategoryForm = $("kb-category-form");
+  if (kbCategoryForm) {
+    kbCategoryForm.addEventListener("submit", onKnowledgeCategorySubmit);
+  }
+  const kbCategoriesList = $("kb-categories-list");
+  if (kbCategoriesList) {
+    kbCategoriesList.addEventListener("click", onKnowledgeCategoriesListClick);
   }
   const kbAddClose = $("kb-add-close");
   if (kbAddClose) kbAddClose.addEventListener("click", closeKnowledgeAddModal);
@@ -3220,6 +3472,11 @@ function init() {
         const taskEditModal = $("task-edit-modal");
         if (taskEditModal && !taskEditModal.classList.contains("hidden")) {
           closeTaskEditModal();
+          return;
+        }
+        const kbCategoriesModal = $("kb-categories-modal");
+        if (kbCategoriesModal && !kbCategoriesModal.classList.contains("hidden")) {
+          closeKnowledgeCategoriesModal();
           return;
         }
         const kbAddModal = $("kb-add-modal");

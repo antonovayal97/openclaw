@@ -6,12 +6,14 @@ from datetime import datetime, timedelta, timezone
 from io import BytesIO
 
 import httpx
+import pytest
 from sqlalchemy import select
 
 from app.config import get_settings
 from app.database import async_session_factory
 from app.main import app
 from app.models import (
+    KnowledgeCategory,
     KnowledgeChunk,
     KnowledgeItem,
     Plan,
@@ -24,8 +26,6 @@ from app.services.document_service import DocumentService
 from app.services.knowledge_service import (
     KnowledgeService,
     build_answer_prompt,
-    knowledge_categories,
-    normalize_category,
 )
 from app.services.memory_service import MemoryService
 from app.services.ocr_service import OcrService
@@ -68,25 +68,63 @@ async def _subscribe(db, user, plan) -> None:
 
 
 def test_categories_catalog_and_normalization():
-    values = {c["value"] for c in knowledge_categories()}
-    assert values == {"work", "business", "learning", "personal"}
-    assert normalize_category("WORK") == "work"
-    assert normalize_category("") == "personal"
-    assert normalize_category("unknown") is None
-    assert normalize_category(None, default=None) is None
+    """Categories are user-defined: no built-in catalog remains."""
+    from app.services import knowledge_service
+
+    assert not hasattr(knowledge_service, "CATEGORY_LABELS")
+    assert not hasattr(knowledge_service, "normalize_category")
+
+
+async def test_category_crud_and_uniqueness(db, user):
+    svc = _service()
+    assert await svc.list_categories(db, user) == []
+
+    work = await svc.create_category(db, user, "  Работа  ")
+    assert work.name == "Работа"
+    assert work.user_id == user.id
+
+    with pytest.raises(ValueError):
+        await svc.create_category(db, user, "работа")
+    with pytest.raises(ValueError):
+        await svc.create_category(db, user, "   ")
+
+    renamed = await svc.update_category(db, user, str(work.id), "Проекты")
+    assert renamed is not None
+    assert renamed.name == "Проекты"
+    assert [c.name for c in await svc.list_categories(db, user)] == ["Проекты"]
+
+    other = User(telegram_id=next_telegram_id(), username="cat_other")
+    db.add(other)
+    await db.commit()
+    await db.refresh(other)
+    assert await svc.get_category(db, other, str(work.id)) is None
+    assert await svc.update_category(db, other, str(work.id), "Чужая") is None
+    assert await svc.delete_category(db, other, str(work.id)) is False
+
+    item = await svc.create_note(
+        db, user, title="Заметка", content="Текст", category_id=work.id
+    )
+    assert await svc.delete_category(db, user, str(work.id)) is True
+    assert await svc.list_categories(db, user) == []
+    refreshed = await svc.get_item(db, user, str(item.id))
+    assert refreshed is not None
+    assert refreshed.category_id is None
 
 
 async def test_note_crud_and_chunks(db, user):
     svc = _service()
+    business = await svc.create_category(db, user, "Бизнес")
+    work = await svc.create_category(db, user, "Работа")
     item = await svc.create_note(
         db,
         user,
         title="Идея продукта",
         content="Сделать личную базу знаний с поиском по документам.",
-        category="business",
+        category_id=business.id,
     )
     assert item.kind == "note"
-    assert item.category == "business"
+    assert item.category_id == business.id
+    assert item.category is not None and item.category.name == "Бизнес"
     assert item.title == "Идея продукта"
 
     chunks = (
@@ -97,9 +135,9 @@ async def test_note_crud_and_chunks(db, user):
     assert chunks
     assert "личную базу знаний" in chunks[0].content
 
-    listed = await svc.list_items(db, user, category="business")
+    listed = await svc.list_items(db, user, category_id=business.id)
     assert [i.id for i in listed] == [item.id]
-    assert await svc.list_items(db, user, category="work") == []
+    assert await svc.list_items(db, user, category_id=work.id) == []
 
     updated = await svc.update_item(
         db,
@@ -107,11 +145,11 @@ async def test_note_crud_and_chunks(db, user):
         str(item.id),
         title="Новое название",
         content="Обновлённый текст про маркетинг и продажи.",
-        category="work",
+        category_id=work.id,
     )
     assert updated is not None
     assert updated.title == "Новое название"
-    assert updated.category == "work"
+    assert updated.category_id == work.id
     chunks = (
         await db.execute(
             select(KnowledgeChunk).where(KnowledgeChunk.item_id == item.id)
@@ -156,6 +194,7 @@ async def test_knowledge_is_isolated_per_user(db, user):
 
 async def test_text_document_upload(db, user):
     svc = _service()
+    work = await svc.create_category(db, user, "Работа")
     data = "Договор аренды\nСрок действия — 12 месяцев.".encode("utf-8")
     item, extraction = await svc.add_document(
         db,
@@ -163,12 +202,13 @@ async def test_text_document_upload(db, user):
         filename="contract.txt",
         mime_type="text/plain",
         data=data,
-        category="work",
+        category_id=work.id,
     )
     assert item is not None
     assert extraction.ok
     assert item.kind == "document"
     assert item.filename == "contract.txt"
+    assert item.category_id == work.id
     assert "12 месяцев" in item.content
 
 
@@ -180,7 +220,6 @@ async def test_docx_document_upload(db, user):
         filename="plan.docx",
         mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         data=_make_docx("Дорожная карта запуска продукта"),
-        category="business",
     )
     assert item is not None
     assert extraction.ok
@@ -217,19 +256,21 @@ async def test_unsupported_and_empty_documents_are_reported(db, user):
 
 async def test_search_ranks_relevant_items_and_filters_category(db, user):
     svc = _service()
+    personal = await svc.create_category(db, user, "Личное")
+    work = await svc.create_category(db, user, "Работа")
     await svc.create_note(
         db,
         user,
         title="Отпуск",
         content="Забронировать отель в Сочи на август.",
-        category="personal",
+        category_id=personal.id,
     )
     await svc.create_note(
         db,
         user,
         title="Клиенты",
         content="Список клиентов и договор аренды офиса.",
-        category="work",
+        category_id=work.id,
     )
 
     hits = await svc.search(db, user, "договор аренды")
@@ -237,26 +278,28 @@ async def test_search_ranks_relevant_items_and_filters_category(db, user):
     assert hits[0].item.title == "Клиенты"
     assert "аренды" in hits[0].snippet
 
-    work_hits = await svc.search(db, user, "отель", category="work")
+    work_hits = await svc.search(db, user, "отель", category_id=work.id)
     assert work_hits == []
-    personal_hits = await svc.search(db, user, "отель", category="personal")
+    personal_hits = await svc.search(db, user, "отель", category_id=personal.id)
     assert personal_hits and personal_hits[0].item.title == "Отпуск"
 
 
 async def test_build_context_returns_sources_and_respects_budget(db, user):
     svc = _service()
+    work = await svc.create_category(db, user, "Работа")
     await svc.create_note(
         db,
         user,
         title="Регламент",
         content="Отчёт сдаётся каждый понедельник до 12:00.",
-        category="work",
+        category_id=work.id,
     )
     context, sources = await svc.build_context(db, user, "когда сдавать отчёт")
     assert "Регламент" in context
     assert "каждый понедельник" in context
     assert sources and sources[0]["title"] == "Регламент"
-    assert sources[0]["category"] == "work"
+    assert sources[0]["category_id"] == str(work.id)
+    assert sources[0]["category_label"] == "Работа"
 
     empty_context, empty_sources = await svc.build_context(
         db, user, "совершенно другой запрос"
@@ -279,12 +322,13 @@ def test_build_answer_prompt_contains_context_and_question():
 async def test_ask_knowledge_uses_context_and_returns_sources(db, user, plan):
     await _subscribe(db, user, plan)
     svc = _service()
+    work = await svc.create_category(db, user, "Работа")
     await svc.create_note(
         db,
         user,
         title="Регламент",
         content="Отчёт сдаётся каждый понедельник до 12:00.",
-        category="work",
+        category_id=work.id,
     )
     captured = {}
 
@@ -330,7 +374,6 @@ async def test_chat_includes_knowledge_context(db, user, plan):
         user,
         title="Пароль от Wi-Fi",
         content="Сеть Office, пароль lobster-2026.",
-        category="work",
     )
     captured = {}
 
@@ -360,11 +403,28 @@ async def test_miniapp_knowledge_notes_crud(client):
     headers = auth_headers(tid, "kb_user")
 
     resp = await client.post(
+        "/api/miniapp/knowledge/categories",
+        json={"name": "Бизнес"},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    business = resp.json()["category"]
+    assert business["name"] == "Бизнес"
+
+    resp = await client.post(
+        "/api/miniapp/knowledge/categories",
+        json={"name": "Работа"},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    work = resp.json()["category"]
+
+    resp = await client.post(
         "/api/miniapp/knowledge/notes",
         json={
             "title": "Идея",
             "content": "Запустить рассылку для клиентов.",
-            "category": "business",
+            "category_id": business["id"],
         },
         headers=headers,
     )
@@ -373,19 +433,16 @@ async def test_miniapp_knowledge_notes_crud(client):
     assert body["ok"] is True
     item = body["item"]
     item_id = item["id"]
-    assert item["category"] == "business"
+    assert item["category_id"] == business["id"]
     assert item["category_label"] == "Бизнес"
 
-    resp = await client.get("/api/miniapp/knowledge?category=business", headers=headers)
+    resp = await client.get(
+        f"/api/miniapp/knowledge?category_id={business['id']}", headers=headers
+    )
     assert resp.status_code == 200, resp.text
     data = resp.json()
     assert any(i["id"] == item_id for i in data["items"])
-    assert {c["value"] for c in data["categories"]} == {
-        "work",
-        "business",
-        "learning",
-        "personal",
-    }
+    assert {c["name"] for c in data["categories"]} == {"Бизнес", "Работа"}
 
     resp = await client.get(f"/api/miniapp/knowledge/{item_id}", headers=headers)
     assert resp.status_code == 200, resp.text
@@ -393,12 +450,22 @@ async def test_miniapp_knowledge_notes_crud(client):
 
     resp = await client.patch(
         f"/api/miniapp/knowledge/{item_id}",
-        json={"title": "Новая идея", "category": "work"},
+        json={"title": "Новая идея", "category_id": work["id"]},
         headers=headers,
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["item"]["title"] == "Новая идея"
-    assert resp.json()["item"]["category"] == "work"
+    assert resp.json()["item"]["category_id"] == work["id"]
+    assert resp.json()["item"]["category_label"] == "Работа"
+
+    resp = await client.patch(
+        f"/api/miniapp/knowledge/{item_id}",
+        json={"category_id": None},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["item"]["category_id"] is None
+    assert resp.json()["item"]["category_label"] == ""
 
     resp = await client.get(
         "/api/miniapp/knowledge/search?q=рассылку", headers=headers
@@ -414,9 +481,70 @@ async def test_miniapp_knowledge_notes_crud(client):
     assert resp.status_code == 404
 
 
+async def test_miniapp_knowledge_categories_crud(client):
+    tid = next_telegram_id()
+    headers = auth_headers(tid, "kb_categories")
+
+    resp = await client.get("/api/miniapp/knowledge/categories", headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["categories"] == []
+
+    resp = await client.post(
+        "/api/miniapp/knowledge/categories",
+        json={"name": "Проекты"},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    category = resp.json()["category"]
+
+    resp = await client.post(
+        "/api/miniapp/knowledge/categories",
+        json={"name": "проекты"},
+        headers=headers,
+    )
+    assert resp.status_code == 400
+
+    resp = await client.patch(
+        f"/api/miniapp/knowledge/categories/{category['id']}",
+        json={"name": "Клиенты"},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["category"]["name"] == "Клиенты"
+
+    resp = await client.post(
+        "/api/miniapp/knowledge/notes",
+        json={"content": "Заметка в категории", "category_id": category["id"]},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    item_id = resp.json()["item"]["id"]
+
+    resp = await client.delete(
+        f"/api/miniapp/knowledge/categories/{category['id']}", headers=headers
+    )
+    assert resp.status_code == 200, resp.text
+
+    resp = await client.get(f"/api/miniapp/knowledge/{item_id}", headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["item"]["category_id"] is None
+
+    resp = await client.delete(
+        f"/api/miniapp/knowledge/categories/{category['id']}", headers=headers
+    )
+    assert resp.status_code == 404
+
+
 async def test_miniapp_knowledge_upload_document(client):
     tid = next_telegram_id()
     headers = auth_headers(tid, "kb_upload")
+    resp = await client.post(
+        "/api/miniapp/knowledge/categories",
+        json={"name": "Обучение"},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    category = resp.json()["category"]
     content = "Список задач на неделю: подготовить презентацию.".encode("utf-8")
     resp = await client.post(
         "/api/miniapp/knowledge/documents",
@@ -424,7 +552,7 @@ async def test_miniapp_knowledge_upload_document(client):
             "filename": "week.txt",
             "mime_type": "text/plain",
             "data_base64": base64.b64encode(content).decode(),
-            "category": "learning",
+            "category_id": category["id"],
         },
         headers=headers,
     )
@@ -433,6 +561,7 @@ async def test_miniapp_knowledge_upload_document(client):
     assert body["ok"] is True
     assert body["item"]["kind"] == "document"
     assert body["item"]["filename"] == "week.txt"
+    assert body["item"]["category_id"] == category["id"]
     assert "презентацию" in body["item"]["content"]
 
     resp = await client.post(
@@ -461,8 +590,13 @@ async def test_miniapp_knowledge_validation(client):
 
     resp = await client.post(
         "/api/miniapp/knowledge/notes",
-        json={"content": "текст", "category": "unknown"},
+        json={"content": "текст", "category_id": "unknown"},
         headers=headers,
+    )
+    assert resp.status_code == 400
+
+    resp = await client.get(
+        "/api/miniapp/knowledge?category_id=unknown", headers=headers
     )
     assert resp.status_code == 400
 
@@ -493,11 +627,18 @@ async def test_miniapp_knowledge_ask_with_subscription(client, db, plan):
 
     headers = auth_headers(tid, "kb_ask")
     resp = await client.post(
+        "/api/miniapp/knowledge/categories",
+        json={"name": "Работа"},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    work = resp.json()["category"]
+    resp = await client.post(
         "/api/miniapp/knowledge/notes",
         json={
             "title": "Регламент",
             "content": "Отчёт сдаётся каждый понедельник до 12:00.",
-            "category": "work",
+            "category_id": work["id"],
         },
         headers=headers,
     )
@@ -545,10 +686,14 @@ async def test_miniapp_knowledge_ask_with_subscription(client, db, plan):
 
 async def test_gdpr_deletion_removes_knowledge(db, user):
     svc = _service()
-    await svc.create_note(db, user, title="Секрет", content="удалить меня")
+    category = await svc.create_category(db, user, "Секреты")
+    await svc.create_note(
+        db, user, title="Секрет", content="удалить меня", category_id=category.id
+    )
     result = await MemoryService().delete_all_data(db, user)
     assert result["knowledge_items_deleted"] >= 1
     assert result["knowledge_chunks_deleted"] >= 1
+    assert result["knowledge_categories_deleted"] >= 1
     async with async_session_factory() as fresh:
         items = (
             await fresh.execute(
@@ -560,5 +705,11 @@ async def test_gdpr_deletion_removes_knowledge(db, user):
                 select(KnowledgeChunk).where(KnowledgeChunk.user_id == user.id)
             )
         ).scalars().all()
+        categories = (
+            await fresh.execute(
+                select(KnowledgeCategory).where(KnowledgeCategory.user_id == user.id)
+            )
+        ).scalars().all()
     assert items == []
     assert chunks == []
+    assert categories == []

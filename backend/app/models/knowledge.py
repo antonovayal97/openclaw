@@ -18,16 +18,33 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-class KnowledgeCategory(str, enum.Enum):
-    WORK = "work"
-    BUSINESS = "business"
-    LEARNING = "learning"
-    PERSONAL = "personal"
-
-
 class KnowledgeKind(str, enum.Enum):
     NOTE = "note"
     DOCUMENT = "document"
+
+
+class KnowledgeCategory(Base):
+    """A user-defined category for knowledge base items."""
+
+    __tablename__ = "knowledge_categories"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("users.id"), index=True, nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<KnowledgeCategory id={self.id} user={self.user_id} "
+            f"name={self.name!r}>"
+        )
 
 
 class KnowledgeItem(Base):
@@ -42,8 +59,11 @@ class KnowledgeItem(Base):
     kind: Mapped[str] = mapped_column(
         String(16), nullable=False, default=KnowledgeKind.NOTE.value
     )
-    category: Mapped[str] = mapped_column(
-        String(16), nullable=False, default=KnowledgeCategory.PERSONAL.value
+    category_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("knowledge_categories.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
     )
     title: Mapped[str] = mapped_column(String(500), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False, default="")
@@ -57,6 +77,7 @@ class KnowledgeItem(Base):
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
     )
 
+    category: Mapped["KnowledgeCategory | None"] = relationship(lazy="joined")
     chunks: Mapped[list["KnowledgeChunk"]] = relationship(
         back_populates="item", cascade="all, delete-orphan", lazy="noload"
     )
@@ -64,7 +85,7 @@ class KnowledgeItem(Base):
     def __repr__(self) -> str:
         return (
             f"<KnowledgeItem id={self.id} user={self.user_id} "
-            f"kind={self.kind} category={self.category}>"
+            f"kind={self.kind} category_id={self.category_id}>"
         )
 
 

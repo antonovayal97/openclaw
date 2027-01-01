@@ -64,26 +64,30 @@ class VideoRequest(BaseModel):
     duration: int | None = None
 
 
+class KnowledgeCategoryRequest(BaseModel):
+    name: str
+
+
 class KnowledgeNoteRequest(BaseModel):
     title: str = ""
     content: str
-    category: str = "personal"
+    category_id: str | None = None
 
 
 class KnowledgeDocumentRequest(BaseModel):
     filename: str
     mime_type: str = "application/octet-stream"
     data_base64: str
-    category: str = "personal"
+    category_id: str | None = None
     title: str | None = None
 
 
 class KnowledgeUpdateRequest(BaseModel):
     title: str | None = None
     content: str | None = None
-    category: str | None = None
+    category_id: str | None = None
 
 
 class KnowledgeAskRequest(BaseModel):
     question: str
-    category: str | None = None
+    category_id: str | None = None

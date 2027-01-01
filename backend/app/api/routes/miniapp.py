@@ -22,6 +22,7 @@ from app.schemas.miniapp import (
     ChatUpdateRequest,
     CheckoutRequest,
     KnowledgeAskRequest,
+    KnowledgeCategoryRequest,
     KnowledgeDocumentRequest,
     KnowledgeNoteRequest,
     KnowledgeUpdateRequest,
@@ -34,10 +35,8 @@ from app.schemas.miniapp import (
 from app.security import validate_init_data
 from app.services.container import CoreServices
 from app.services.knowledge_service import (
-    DEFAULT_CATEGORY,
-    knowledge_categories,
+    UNSET,
     knowledge_category_label,
-    normalize_category,
 )
 from app.services.video_service import duration_bounds
 from app.utils.markdown_format import markdown_to_html
@@ -178,12 +177,16 @@ def _serialize_reminder(reminder) -> dict:
     }
 
 
+def _serialize_knowledge_category(category) -> dict:
+    return {"id": str(category.id), "name": category.name}
+
+
 def _serialize_knowledge_item(item, *, include_content: bool = False) -> dict:
     data = {
         "id": str(item.id),
         "kind": item.kind,
-        "category": item.category,
-        "category_label": knowledge_category_label(item.category),
+        "category_id": str(item.category_id) if item.category_id else None,
+        "category_label": knowledge_category_label(item),
         "title": item.title,
         "filename": item.filename,
         "mime_type": item.mime_type,
@@ -195,6 +198,16 @@ def _serialize_knowledge_item(item, *, include_content: bool = False) -> dict:
     if include_content:
         data["content"] = item.content or ""
     return data
+
+
+async def _resolve_category_id(services, db, user, value: str | None):
+    """Validate a category id from a request and return its UUID (or None)."""
+    if not value:
+        return None
+    category = await services.knowledge.get_category(db, user, value)
+    if category is None:
+        raise HTTPException(status_code=400, detail="Категория не найдена")
+    return category.id
 
 
 def _knowledge_error_text(extraction) -> str:
@@ -699,26 +712,83 @@ async def cancel_reminder(
 @router.get("/knowledge")
 async def list_knowledge(
     request: Request,
-    category: str = "",
+    category_id: str = "",
     kind: str = "",
     q: str = "",
     user: User = Depends(get_miniapp_user),
     db: AsyncSession = Depends(get_db),
 ):
     services = get_services(request)
-    cat = None
-    if category:
-        cat = normalize_category(category, default=None)
-        if cat is None:
-            raise HTTPException(status_code=400, detail="Некорректная категория")
+    cat = await _resolve_category_id(services, db, user, category_id)
     kind_filter = kind if kind in {"note", "document"} else None
     items = await services.knowledge.list_items(
-        db, user, category=cat, kind=kind_filter, query=q
+        db, user, category_id=cat, kind=kind_filter, query=q
     )
+    categories = await services.knowledge.list_categories(db, user)
     return {
         "items": [_serialize_knowledge_item(item) for item in items],
-        "categories": knowledge_categories(),
+        "categories": [_serialize_knowledge_category(c) for c in categories],
     }
+
+
+@router.get("/knowledge/categories")
+async def list_knowledge_categories(
+    request: Request,
+    user: User = Depends(get_miniapp_user),
+    db: AsyncSession = Depends(get_db),
+):
+    services = get_services(request)
+    categories = await services.knowledge.list_categories(db, user)
+    return {"categories": [_serialize_knowledge_category(c) for c in categories]}
+
+
+@router.post("/knowledge/categories")
+async def create_knowledge_category(
+    payload: KnowledgeCategoryRequest,
+    request: Request,
+    user: User = Depends(get_miniapp_user),
+    db: AsyncSession = Depends(get_db),
+):
+    services = get_services(request)
+    try:
+        category = await services.knowledge.create_category(db, user, payload.name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True, "category": _serialize_knowledge_category(category)}
+
+
+@router.patch("/knowledge/categories/{category_id}")
+async def update_knowledge_category(
+    category_id: str,
+    payload: KnowledgeCategoryRequest,
+    request: Request,
+    user: User = Depends(get_miniapp_user),
+    db: AsyncSession = Depends(get_db),
+):
+    services = get_services(request)
+    try:
+        category = await services.knowledge.update_category(
+            db, user, category_id, payload.name
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if category is None:
+        raise HTTPException(status_code=404, detail="Категория не найдена")
+    return {"ok": True, "category": _serialize_knowledge_category(category)}
+
+
+@router.delete("/knowledge/categories/{category_id}")
+async def delete_knowledge_category(
+    category_id: str,
+    request: Request,
+    user: User = Depends(get_miniapp_user),
+    db: AsyncSession = Depends(get_db),
+):
+    services = get_services(request)
+    deleted = await services.knowledge.delete_category(db, user, category_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Категория не найдена")
+    return {"ok": True}
 
 
 @router.post("/knowledge/notes")
@@ -732,9 +802,7 @@ async def create_knowledge_note(
     content = payload.content.strip()
     if not content:
         raise HTTPException(status_code=400, detail="Введите текст заметки")
-    category = normalize_category(payload.category, default=DEFAULT_CATEGORY)
-    if category is None:
-        raise HTTPException(status_code=400, detail="Некорректная категория")
+    category_id = await _resolve_category_id(services, db, user, payload.category_id)
     limit = services.settings.knowledge_max_items_per_user
     if await services.knowledge.count_items(db, user) >= limit:
         raise HTTPException(
@@ -742,7 +810,7 @@ async def create_knowledge_note(
             detail=f"Достигнут лимит материалов в базе знаний ({limit})",
         )
     item = await services.knowledge.create_note(
-        db, user, title=payload.title, content=content, category=category
+        db, user, title=payload.title, content=content, category_id=category_id
     )
     return {
         "ok": True,
@@ -759,9 +827,7 @@ async def upload_knowledge_document(
 ):
     services = get_services(request)
     settings = services.settings
-    category = normalize_category(payload.category, default=DEFAULT_CATEGORY)
-    if category is None:
-        raise HTTPException(status_code=400, detail="Некорректная категория")
+    category_id = await _resolve_category_id(services, db, user, payload.category_id)
     try:
         data = base64.b64decode(payload.data_base64, validate=True)
     except (binascii.Error, ValueError, TypeError):
@@ -783,7 +849,7 @@ async def upload_knowledge_document(
         filename=payload.filename,
         mime_type=payload.mime_type,
         data=data,
-        category=category,
+        category_id=category_id,
         title=payload.title,
     )
     if item is None:
@@ -802,7 +868,7 @@ async def upload_knowledge_document(
 async def search_knowledge(
     request: Request,
     q: str = "",
-    category: str = "",
+    category_id: str = "",
     limit: int = 10,
     user: User = Depends(get_miniapp_user),
     db: AsyncSession = Depends(get_db),
@@ -811,13 +877,9 @@ async def search_knowledge(
     query = q.strip()
     if not query:
         raise HTTPException(status_code=400, detail="Введите поисковый запрос")
-    cat = None
-    if category:
-        cat = normalize_category(category, default=None)
-        if cat is None:
-            raise HTTPException(status_code=400, detail="Некорректная категория")
+    cat = await _resolve_category_id(services, db, user, category_id)
     hits = await services.knowledge.search(
-        db, user, query, category=cat, limit=max(1, min(limit, 50))
+        db, user, query, category_id=cat, limit=max(1, min(limit, 50))
     )
     return {
         "query": query,
@@ -840,13 +902,11 @@ async def ask_knowledge(
     db: AsyncSession = Depends(get_db),
 ):
     services = get_services(request)
-    category = None
-    if payload.category:
-        category = normalize_category(payload.category, default=None)
-        if category is None:
-            raise HTTPException(status_code=400, detail="Некорректная категория")
+    category_id = await _resolve_category_id(
+        services, db, user, payload.category_id
+    )
     answer = await services.assistant.ask_knowledge(
-        db, user, question=payload.question, category=category
+        db, user, question=payload.question, category_id=category_id
     )
     return {
         "ok": answer.ok,
@@ -883,11 +943,12 @@ async def update_knowledge_item(
     db: AsyncSession = Depends(get_db),
 ):
     services = get_services(request)
-    category = None
-    if payload.category is not None:
-        category = normalize_category(payload.category, default=None)
-        if category is None:
-            raise HTTPException(status_code=400, detail="Некорректная категория")
+    category_provided = "category_id" in payload.model_fields_set
+    category_id = UNSET
+    if category_provided:
+        category_id = await _resolve_category_id(
+            services, db, user, payload.category_id
+        )
     if payload.content is not None and not payload.content.strip():
         raise HTTPException(status_code=400, detail="Текст заметки не может быть пустым")
     item = await services.knowledge.update_item(
@@ -896,7 +957,7 @@ async def update_knowledge_item(
         item_id,
         title=payload.title,
         content=payload.content,
-        category=category,
+        category_id=category_id,
     )
     if item is None:
         raise HTTPException(status_code=404, detail="Материал не найден")

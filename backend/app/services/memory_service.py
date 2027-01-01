@@ -14,7 +14,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.chat import Chat
-from app.models.knowledge import KnowledgeChunk, KnowledgeItem
+from app.models.knowledge import KnowledgeCategory, KnowledgeChunk, KnowledgeItem
 from app.models.message import Message
 from app.models.reminder import Reminder
 from app.models.subscription import Subscription, SubscriptionStatus
@@ -265,6 +265,11 @@ class MemoryService:
                 delete(KnowledgeItem).where(KnowledgeItem.user_id == user.id)
             )
         ).rowcount or 0
+        knowledge_categories_deleted = (
+            await db.execute(
+                delete(KnowledgeCategory).where(KnowledgeCategory.user_id == user.id)
+            )
+        ).rowcount or 0
 
         await db.execute(
             update(Subscription)
@@ -300,6 +305,7 @@ class MemoryService:
             "tasks_deleted": tasks_deleted,
             "knowledge_items_deleted": knowledge_items_deleted,
             "knowledge_chunks_deleted": knowledge_chunks_deleted,
+            "knowledge_categories_deleted": knowledge_categories_deleted,
             "session_unbound": True,
             "subscriptions_cancelled": True,
         }

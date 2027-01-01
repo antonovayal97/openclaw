@@ -465,7 +465,7 @@ class AssistantService:
         user,
         *,
         question: str,
-        category: str | None = None,
+        category_id=None,
     ) -> KnowledgeAnswer:
         """Answer a question using only the user's knowledge base context."""
         services = self._services
@@ -485,7 +485,7 @@ class AssistantService:
 
         try:
             context, sources = await services.knowledge.build_context(
-                db, user, question, category=category
+                db, user, question, category_id=category_id
             )
             if not context:
                 return KnowledgeAnswer(
