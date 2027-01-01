@@ -2698,7 +2698,8 @@ function initHideKeyboardOnOutsideTap() {
       tracking = false;
       return;
     }
-    if (target.closest("#chat-form")) {
+    // Тапы по composer'у и кнопке прикрепления файла не скрывают клавиатуру.
+    if (target.closest("#chat-form, #attach-btn, #file-input")) {
       tracking = false;
       return;
     }
