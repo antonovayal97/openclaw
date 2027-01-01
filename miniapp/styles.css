@@ -491,7 +491,7 @@ h2 {
   flex: 0 0 auto;
   display: flex;
   gap: 4px;
-  background: var(--bg);
+  background: var(--tg-theme-bottom-bar-bg-color, var(--secondary-bg));
   border-top: 1px solid var(--border);
   padding: 6px calc(8px + var(--safe-right)) calc(6px + var(--safe-bottom)) calc(8px + var(--safe-left));
 }

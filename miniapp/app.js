@@ -2980,7 +2980,7 @@ function applyTheme(tg) {
     if (header && typeof tg.setHeaderColor === "function") {
       tg.setHeaderColor(header);
     }
-    const bottomBar = tp.bg_color || tp.secondary_bg_color;
+    const bottomBar = tp.bottom_bar_bg_color || tp.secondary_bg_color;
     if (bottomBar && typeof tg.setBottomBarColor === "function") {
       tg.setBottomBarColor(bottomBar);
     }
