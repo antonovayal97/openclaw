@@ -2676,7 +2676,52 @@ function openChatForAdd() {
   if (input) setTimeout(() => input.focus(), 100);
 }
 
+function blurActiveInput() {
+  const active = document.activeElement;
+  if (!active) return;
+  const tag = active.tagName;
+  if (tag !== "INPUT" && tag !== "TEXTAREA" && !active.isContentEditable) return;
+  active.blur();
+}
+
+function initHideKeyboardOnOutsideTap() {
+  const section = $("tab-chat");
+  if (!section) return;
+  const TAP_SLOP = 10;
+  let tracking = false;
+  let startX = 0;
+  let startY = 0;
+
+  section.addEventListener("pointerdown", (event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) {
+      tracking = false;
+      return;
+    }
+    if (target.closest("#chat-form")) {
+      tracking = false;
+      return;
+    }
+    tracking = true;
+    startX = event.clientX;
+    startY = event.clientY;
+  });
+
+  section.addEventListener("pointerup", (event) => {
+    if (!tracking) return;
+    tracking = false;
+    if (Math.abs(event.clientX - startX) > TAP_SLOP) return;
+    if (Math.abs(event.clientY - startY) > TAP_SLOP) return;
+    blurActiveInput();
+  });
+
+  section.addEventListener("pointercancel", () => {
+    tracking = false;
+  });
+}
+
 function switchTab(tab) {
+  if (state.activeTab === "chat" && tab !== "chat") blurActiveInput();
   state.activeTab = tab;
   document.querySelectorAll(".tab-btn").forEach((b) => {
     const active = b.getAttribute("data-tab") === tab;
@@ -2737,6 +2782,8 @@ function bindEvents() {
       if (event.target === renameModal) closeRenameChatModal();
     });
   }
+  initHideKeyboardOnOutsideTap();
+
   const chatInput = $("chat-input");
   if (chatInput) {
     chatInput.addEventListener("input", (event) => autoGrow(event.target));
