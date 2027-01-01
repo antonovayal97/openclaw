@@ -1626,6 +1626,12 @@ function renderKnowledgeFilters() {
   const container = $("kb-filters");
   if (!container) return;
   container.innerHTML = "";
+  const categories = state.knowledgeCategories || [];
+  if (!categories.length) {
+    container.classList.add("hidden");
+    return;
+  }
+  container.classList.remove("hidden");
   const all = document.createElement("button");
   all.type = "button";
   all.className = "chip" + (state.knowledgeCategory ? "" : " active");
@@ -1633,7 +1639,7 @@ function renderKnowledgeFilters() {
   all.setAttribute("aria-pressed", state.knowledgeCategory ? "false" : "true");
   all.textContent = "Все";
   container.appendChild(all);
-  for (const c of state.knowledgeCategories) {
+  for (const c of categories) {
     const chip = document.createElement("button");
     chip.type = "button";
     const active = state.knowledgeCategory === c.id;

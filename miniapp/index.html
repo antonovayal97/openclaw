@@ -279,7 +279,6 @@
       <section id="tab-knowledge" class="section">
         <div class="kb-actions">
           <button id="kb-add-open" class="btn primary" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg> Добавить материал</button>
-          <button id="kb-categories-open" class="btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-list"></use></svg> Категории</button>
         </div>
 
         <div class="card form-card kb-tools-card">
@@ -303,12 +302,13 @@
 
         <div class="kb-list-head">
           <h2>Материалы</h2>
-          <span id="kb-count" class="kb-count" aria-live="polite"></span>
+          <div class="kb-list-head-side">
+            <span id="kb-count" class="kb-count" aria-live="polite"></span>
+            <button id="kb-categories-open" class="btn kb-categories-btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-list"></use></svg> Категории</button>
+          </div>
         </div>
 
-        <div class="chips" id="kb-filters" role="group" aria-label="Категории базы знаний">
-          <button class="chip active" type="button" data-category="" aria-pressed="true">Все</button>
-        </div>
+        <div class="chips hidden" id="kb-filters" role="group" aria-label="Категории базы знаний"></div>
 
         <div id="kb-list" class="list"></div>
       </section>

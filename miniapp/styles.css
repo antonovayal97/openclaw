@@ -1058,12 +1058,26 @@ h2 {
 
 .kb-list-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
   margin: 4px 4px -2px;
 }
 .kb-list-head h2 { margin: 0; }
+.kb-list-head-side {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.kb-categories-btn {
+  min-height: 0;
+  padding: 7px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.kb-categories-btn .icon { width: 15px; height: 15px; }
 .kb-count {
   color: var(--hint);
   font-size: 12px;
