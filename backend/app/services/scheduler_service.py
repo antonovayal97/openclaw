@@ -29,7 +29,6 @@ from app.services.task_service import TaskService
 from app.services.usage_service import UsageService
 from app.utils.recurrence import describe_recurrence, next_occurrence
 from app.utils.timeparse import format_local
-from app.utils.webapp import open_app_keyboard
 
 logger = logging.getLogger(__name__)
 
@@ -58,9 +57,6 @@ class SchedulerService:
         self._task: asyncio.Task | None = None
         self._stop = asyncio.Event()
         self._last_cleanup_date = None
-
-    def _app_keyboard(self):
-        return open_app_keyboard(self._settings)
 
     async def start(self) -> None:
         if self._task is None:
@@ -129,7 +125,6 @@ class SchedulerService:
                         user.telegram_id,
                         text,
                         parse_mode="HTML",
-                        reply_markup=self._app_keyboard(),
                     )
                 except Exception as exc:  # noqa: BLE001 — delivery is best-effort
                     logger.warning(
@@ -189,7 +184,6 @@ class SchedulerService:
                         user.telegram_id,
                         text,
                         parse_mode="HTML",
-                        reply_markup=self._app_keyboard(),
                     )
                 except Exception as exc:  # noqa: BLE001 — delivery is best-effort
                     logger.warning(
@@ -246,7 +240,6 @@ class SchedulerService:
                         user.telegram_id,
                         text,
                         parse_mode="HTML",
-                        reply_markup=self._app_keyboard(),
                     )
                 except Exception as exc:  # noqa: BLE001 — delivery is best-effort
                     logger.warning(
@@ -310,7 +303,6 @@ class SchedulerService:
                         user.telegram_id,
                         text,
                         parse_mode="HTML",
-                        reply_markup=self._app_keyboard(),
                     )
                 except Exception as exc:  # noqa: BLE001 — delivery is best-effort
                     logger.warning(

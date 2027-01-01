@@ -21,7 +21,6 @@ from app.models.user import User
 from app.services.subscription_service import SubscriptionService
 from app.services.usage_service import UsageService
 from app.utils.timeparse import format_local, get_timezone
-from app.utils.webapp import open_app_keyboard
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +135,6 @@ class DigestService:
                 user.telegram_id,
                 text,
                 parse_mode="HTML",
-                reply_markup=open_app_keyboard(self._settings),
             )
         except Exception as exc:  # noqa: BLE001 — delivery is best-effort
             logger.warning(

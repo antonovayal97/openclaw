@@ -8,7 +8,6 @@ from aiogram.types import Message
 
 from app.bot.common import get_or_create_user
 from app.bot.context import BotServices
-from app.utils.webapp import open_app_keyboard
 
 router = Router()
 
@@ -38,23 +37,14 @@ async def cmd_start(message: Message, services: BotServices) -> None:
                 "⛔ Ваш доступ заблокирован. Обратитесь в поддержку."
             )
             return
-    await message.answer(
-        WELCOME_TEXT,
-        reply_markup=open_app_keyboard(services.settings),
-    )
+    await message.answer(WELCOME_TEXT)
 
 
 @router.message(Command("help"))
 async def cmd_help(message: Message, services: BotServices) -> None:
-    await message.answer(
-        WELCOME_TEXT,
-        reply_markup=open_app_keyboard(services.settings),
-    )
+    await message.answer(WELCOME_TEXT)
 
 
 @router.message()
 async def fallback(message: Message, services: BotServices) -> None:
-    await message.answer(
-        REDIRECT_TEXT,
-        reply_markup=open_app_keyboard(services.settings),
-    )
+    await message.answer(REDIRECT_TEXT)
