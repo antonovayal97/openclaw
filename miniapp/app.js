@@ -2892,13 +2892,9 @@ function bindEvents() {
       }
     });
   }
-  const kbAddNoteOpen = $("kb-add-note-open");
-  if (kbAddNoteOpen) {
-    kbAddNoteOpen.addEventListener("click", () => openKnowledgeAddModal("note"));
-  }
-  const kbAddDocOpen = $("kb-add-doc-open");
-  if (kbAddDocOpen) {
-    kbAddDocOpen.addEventListener("click", () => openKnowledgeAddModal("doc"));
+  const kbAddOpen = $("kb-add-open");
+  if (kbAddOpen) {
+    kbAddOpen.addEventListener("click", () => openKnowledgeAddModal("note"));
   }
   const kbAddClose = $("kb-add-close");
   if (kbAddClose) kbAddClose.addEventListener("click", closeKnowledgeAddModal);
