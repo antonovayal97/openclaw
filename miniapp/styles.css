@@ -924,6 +924,11 @@ h2 {
   transition: transform 0.12s ease, background-color 0.15s ease, opacity 0.15s ease;
 }
 .task-action .icon { width: 15px; height: 15px; }
+.task-action.icon-only {
+  flex: 0 0 auto;
+  width: 38px;
+  padding: 8px;
+}
 .task-action:active { transform: scale(0.97); }
 .task-action:disabled { opacity: 0.5; cursor: default; transform: none; }
 .task-action.complete {

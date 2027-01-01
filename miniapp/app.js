@@ -1335,7 +1335,7 @@ function renderTaskCard(task) {
     );
   }
   actions.push(
-    '<button class="task-action danger" type="button" data-action="delete" data-id="' + esc(task.id) + '" aria-label="Удалить задачу">' + iconSvg("trash") + ' <span>Удалить</span></button>'
+    '<button class="task-action danger icon-only" type="button" data-action="delete" data-id="' + esc(task.id) + '" aria-label="Удалить задачу" title="Удалить">' + iconSvg("trash") + '</button>'
   );
 
   card.innerHTML =
