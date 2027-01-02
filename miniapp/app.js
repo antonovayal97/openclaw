@@ -2,6 +2,7 @@
 "use strict";
 
 const API_BASE = "/api/miniapp";
+const KNOWLEDGE_CATEGORY_NAME_MAX = 50;
 
 const state = {
   tg: null,
@@ -2525,7 +2526,7 @@ function renderKnowledgeCategoriesList() {
 
     const input = document.createElement("input");
     input.type = "text";
-    input.maxLength = 100;
+    input.maxLength = KNOWLEDGE_CATEGORY_NAME_MAX;
     input.value = c.name;
     input.className = "kb-category-input";
     input.setAttribute("aria-label", "Название категории");
@@ -2576,11 +2577,19 @@ async function refreshKnowledgeCategories() {
   updateKnowledgeScopeHint();
 }
 
+function updateKnowledgeCategoryCounter() {
+  const input = $("kb-category-name");
+  const counter = $("kb-category-counter");
+  if (!input || !counter) return;
+  counter.textContent = input.value.length + "/" + KNOWLEDGE_CATEGORY_NAME_MAX;
+}
+
 function openKnowledgeCategoriesModal() {
   state.knowledgeCategoryEditingId = null;
   renderKnowledgeCategoriesList();
   const input = $("kb-category-name");
   if (input) input.value = "";
+  updateKnowledgeCategoryCounter();
   const modal = $("kb-categories-modal");
   if (modal) modal.classList.remove("hidden");
   haptic("light");
@@ -2602,6 +2611,14 @@ async function onKnowledgeCategorySubmit(event) {
     if (input) input.focus();
     return;
   }
+  if (name.length > KNOWLEDGE_CATEGORY_NAME_MAX) {
+    toast(
+      "Название категории не длиннее " + KNOWLEDGE_CATEGORY_NAME_MAX + " символов",
+      "error"
+    );
+    if (input) input.focus();
+    return;
+  }
   const originalText = btn ? btn.textContent : "";
   if (btn) {
     btn.disabled = true;
@@ -2610,6 +2627,7 @@ async function onKnowledgeCategorySubmit(event) {
   try {
     await api("/knowledge/categories", { method: "POST", json: { name } });
     if (input) input.value = "";
+    updateKnowledgeCategoryCounter();
     toast("Категория создана");
     haptic("success");
     await refreshKnowledgeCategories();
@@ -2651,6 +2669,14 @@ async function onKnowledgeCategoriesListClick(event) {
     const name = input ? input.value.trim() : "";
     if (!name) {
       toast("Введите название категории", "error");
+      if (input) input.focus();
+      return;
+    }
+    if (name.length > KNOWLEDGE_CATEGORY_NAME_MAX) {
+      toast(
+        "Название категории не длиннее " + KNOWLEDGE_CATEGORY_NAME_MAX + " символов",
+        "error"
+      );
       if (input) input.focus();
       return;
     }
@@ -3366,6 +3392,10 @@ function bindEvents() {
   const kbCategoryForm = $("kb-category-form");
   if (kbCategoryForm) {
     kbCategoryForm.addEventListener("submit", onKnowledgeCategorySubmit);
+  }
+  const kbCategoryName = $("kb-category-name");
+  if (kbCategoryName) {
+    kbCategoryName.addEventListener("input", updateKnowledgeCategoryCounter);
   }
   const kbCategoriesList = $("kb-categories-list");
   if (kbCategoriesList) {

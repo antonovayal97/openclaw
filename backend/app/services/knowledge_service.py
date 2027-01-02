@@ -41,7 +41,7 @@ from app.services.ocr_service import OcrService
 logger = logging.getLogger(__name__)
 
 UNCATEGORIZED_LABEL = "Без категории"
-MAX_CATEGORY_NAME_CHARS = 100
+MAX_CATEGORY_NAME_CHARS = 50
 
 # Sentinel for update_item() to distinguish "leave as is" from "clear category".
 UNSET = object()
@@ -121,7 +121,18 @@ def knowledge_category_label(item: KnowledgeItem) -> str:
 
 
 def _clean_category_name(name: str | None) -> str:
-    return " ".join((name or "").split())[:MAX_CATEGORY_NAME_CHARS]
+    return " ".join((name or "").split())
+
+
+def _validate_category_name(name: str | None) -> str:
+    clean = _clean_category_name(name)
+    if not clean:
+        raise ValueError("Введите название категории")
+    if len(clean) > MAX_CATEGORY_NAME_CHARS:
+        raise ValueError(
+            f"Название категории не длиннее {MAX_CATEGORY_NAME_CHARS} символов"
+        )
+    return clean
 
 
 def _parse_uuid(value) -> uuid.UUID | None:
@@ -375,9 +386,7 @@ class KnowledgeService:
     async def create_category(
         self, db: AsyncSession, user: User, name: str
     ) -> KnowledgeCategory:
-        clean = _clean_category_name(name)
-        if not clean:
-            raise ValueError("Введите название категории")
+        clean = _validate_category_name(name)
         await self._ensure_unique_category_name(db, user, clean)
         category = KnowledgeCategory(user_id=user.id, name=clean)
         db.add(category)
@@ -391,9 +400,7 @@ class KnowledgeService:
         category = await self.get_category(db, user, category_id)
         if category is None:
             return None
-        clean = _clean_category_name(name)
-        if not clean:
-            raise ValueError("Введите название категории")
+        clean = _validate_category_name(name)
         await self._ensure_unique_category_name(
             db, user, clean, exclude_id=category.id
         )

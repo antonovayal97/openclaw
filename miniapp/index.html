@@ -521,8 +521,9 @@
       </div>
       <form id="kb-category-form" class="kb-category-form" autocomplete="off">
         <label class="field">Новая категория
-          <input id="kb-category-name" type="text" maxlength="100" placeholder="Например: Проекты">
+          <input id="kb-category-name" type="text" maxlength="50" placeholder="Например: Проекты">
         </label>
+        <div id="kb-category-counter" class="kb-note-counter muted small">0/50</div>
         <button class="btn primary" type="submit">Создать</button>
       </form>
       <div id="kb-categories-list" class="list"></div>
@@ -531,6 +532,6 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=6"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>

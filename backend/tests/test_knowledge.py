@@ -87,10 +87,14 @@ async def test_category_crud_and_uniqueness(db, user):
         await svc.create_category(db, user, "работа")
     with pytest.raises(ValueError):
         await svc.create_category(db, user, "   ")
+    with pytest.raises(ValueError):
+        await svc.create_category(db, user, "я" * 51)
 
     renamed = await svc.update_category(db, user, str(work.id), "Проекты")
     assert renamed is not None
     assert renamed.name == "Проекты"
+    with pytest.raises(ValueError):
+        await svc.update_category(db, user, str(work.id), "я" * 51)
     assert [c.name for c in await svc.list_categories(db, user)] == ["Проекты"]
 
     other = User(telegram_id=next_telegram_id(), username="cat_other")
@@ -500,6 +504,21 @@ async def test_miniapp_knowledge_categories_crud(client):
     resp = await client.post(
         "/api/miniapp/knowledge/categories",
         json={"name": "проекты"},
+        headers=headers,
+    )
+    assert resp.status_code == 400
+
+    resp = await client.post(
+        "/api/miniapp/knowledge/categories",
+        json={"name": "я" * 51},
+        headers=headers,
+    )
+    assert resp.status_code == 400
+    assert "50" in resp.json()["detail"]
+
+    resp = await client.patch(
+        f"/api/miniapp/knowledge/categories/{category['id']}",
+        json={"name": "я" * 51},
         headers=headers,
     )
     assert resp.status_code == 400
