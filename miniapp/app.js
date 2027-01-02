@@ -23,6 +23,7 @@ const state = {
   knowledgeLoaded: false,
   knowledgeContent: {},
   knowledgeEditingId: null,
+  knowledgeCategoryEditingId: null,
   knowledgeUploading: false,
   knowledgeAddMode: "note",
   attachment: null,
@@ -2498,9 +2499,29 @@ function renderKnowledgeCategoriesList() {
     return;
   }
   for (const c of state.knowledgeCategories) {
+    const editing = state.knowledgeCategoryEditingId === c.id;
     const row = document.createElement("div");
-    row.className = "kb-category-row";
+    row.className = "kb-category-row" + (editing ? " editing" : "");
     row.setAttribute("data-id", c.id);
+
+    if (!editing) {
+      const view = document.createElement("div");
+      view.className = "kb-category-view";
+      const name = document.createElement("span");
+      name.className = "kb-category-name";
+      name.textContent = c.name;
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "task-action icon-only";
+      edit.setAttribute("data-action", "edit-category");
+      edit.setAttribute("data-id", c.id);
+      edit.setAttribute("aria-label", "Редактировать категорию");
+      edit.innerHTML = iconSvg("pencil");
+      view.append(name, edit);
+      row.appendChild(view);
+      list.appendChild(row);
+      continue;
+    }
 
     const input = document.createElement("input");
     input.type = "text";
@@ -2528,6 +2549,13 @@ function renderKnowledgeCategoriesList() {
     del.innerHTML = iconSvg("trash") + "<span>Удалить</span>";
     actions.appendChild(del);
 
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        save.click();
+      }
+    });
+
     row.append(input, actions);
     list.appendChild(row);
   }
@@ -2549,6 +2577,7 @@ async function refreshKnowledgeCategories() {
 }
 
 function openKnowledgeCategoriesModal() {
+  state.knowledgeCategoryEditingId = null;
   renderKnowledgeCategoriesList();
   const input = $("kb-category-name");
   if (input) input.value = "";
@@ -2558,6 +2587,7 @@ function openKnowledgeCategoriesModal() {
 }
 
 function closeKnowledgeCategoriesModal() {
+  state.knowledgeCategoryEditingId = null;
   const modal = $("kb-categories-modal");
   if (modal) modal.classList.add("hidden");
 }
@@ -2603,6 +2633,20 @@ async function onKnowledgeCategoriesListClick(event) {
   const row = btn.closest(".kb-category-row");
   const input = row ? row.querySelector(".kb-category-input") : null;
 
+  if (action === "edit-category") {
+    state.knowledgeCategoryEditingId = id;
+    renderKnowledgeCategoriesList();
+    haptic("light");
+    const editInput = document.querySelector(
+      '#kb-categories-list .kb-category-row[data-id="' + id + '"] .kb-category-input'
+    );
+    if (editInput) {
+      editInput.focus();
+      editInput.select();
+    }
+    return;
+  }
+
   if (action === "rename-category") {
     const name = input ? input.value.trim() : "";
     if (!name) {
@@ -2616,6 +2660,7 @@ async function onKnowledgeCategoriesListClick(event) {
         method: "PATCH",
         json: { name },
       });
+      state.knowledgeCategoryEditingId = null;
       toast("Категория переименована");
       haptic("success");
       await refreshKnowledgeCategories();
@@ -2643,6 +2688,7 @@ async function onKnowledgeCategoriesListClick(event) {
         method: "DELETE",
       });
       if (state.knowledgeCategory === id) state.knowledgeCategory = "";
+      state.knowledgeCategoryEditingId = null;
       toast("Категория удалена");
       haptic("success");
       await refreshKnowledgeCategories();

@@ -1270,6 +1270,18 @@ h2 {
   border-radius: 12px;
   background: var(--surface-2);
 }
+.kb-category-view {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.kb-category-name {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  word-break: break-word;
+}
 .kb-category-input {
   width: 100%;
   padding: 9px 11px;
